@@ -74,7 +74,7 @@ theorem minus_unchanged (p e n r : Nat) (hp : 1<p) (divs : ∀ d,d∣p → d=1 �
 end A214791PrimePowers
 
 namespace A214791TwicePrime
-private theorem minus_no_five {n : Nat} (big : 7≤n) (odd : n%2=1) (hit : n∣fib (n-7)+8) : ¬5∣n := by
+theorem minus_no_five {n : Nat} (big : 7≤n) (odd : n%2=1) (hit : n∣fib (n-7)+8) : ¬5∣n := by
   intro d
   have z:=terminal_residue d hit (by decide : 0<20) (by decide +kernel)
   have cases : (n-7)%20=8 ∨ (n-7)%20=18 := by omega
