@@ -148,7 +148,7 @@ theorem exception_primes (p e : Nat) (hp : p=2 ∨ p=3 ∨ p=13) (he : 2≤e) :
 private def disc (v : Nat × Nat) : Int :=
   (v.2:Int)^2 - (v.1:Int)*v.2 - (v.1:Int)^2
 
-private theorem cassini (j : Nat) : disc (pair (2*j)) = 1 := by
+theorem cassini (j : Nat) : disc (pair (2*j)) = 1 := by
   induction j with
   | zero => rfl
   | succ j ih =>
@@ -278,7 +278,7 @@ theorem phase_returns (m s : Nat)
     exact (ret_iff m _).mp (by simpa [minus] using both)
 
 
-private theorem cancel_power (p a : Int) (nz : p ≠ 0)
+theorem cancel_power (p a : Int) (nz : p ≠ 0)
     (prime : ∀ x y : Int, p ∣ x*y → p ∣ x ∨ p ∣ y) (unit : ¬p ∣ a)
     (e : Nat) (b : Int) (h : p^e ∣ a*b) : p^e ∣ b := by
   induction e generalizing b with
@@ -461,7 +461,7 @@ private theorem earlier_hit {n r : Nat} (pos : 0<r) (small : r≤n) (ret : Retur
   exact ⟨i,by dsimp [i];omega,by dsimp [i];omega,Nat.dvd_of_mod_eq_zero h⟩
 
 
-private theorem euclid (p : Nat) (divisors : ∀ d, d ∣ p → d=1 ∨ d=p)
+theorem euclid (p : Nat) (divisors : ∀ d, d ∣ p → d=1 ∨ d=p)
     (x y : Int) (h : (p:Int) ∣ x*y) : (p:Int) ∣ x ∨ (p:Int) ∣ y := by
   rw [Int.ofNat_dvd_left,Int.natAbs_mul] at h
   rw [Int.ofNat_dvd_left,Int.ofNat_dvd_left]
@@ -469,7 +469,7 @@ private theorem euclid (p : Nat) (divisors : ∀ d, d ∣ p → d=1 ∨ d=p)
   · exact Or.inr ((Nat.coprime_iff_gcd_eq_one.mpr h1).dvd_of_dvd_mul_left h)
   · exact Or.inl (h2 ▸ Nat.gcd_dvd_right p x.natAbs)
 
-private theorem prime_conditions (p : Nat) (hp : 1<p) (ne : ¬ (p=2 ∨ p=3 ∨ p=13))
+theorem prime_conditions (p : Nat) (hp : 1<p) (ne : ¬ (p=2 ∨ p=3 ∨ p=13))
     (divisors : ∀ d, d ∣ p → d=1 ∨ d=p) :
     p%2=1 ∧ ¬ (p:Int) ∣ 18 ∧ ¬ p ∣ 13 := by
   have odd : p%2=1 := by

@@ -12,13 +12,13 @@ namespace A214791TwicePrime
 open scoped Fin.NatCast
 open Lean.Grind.Semiring
 
-private theorem pair_ident (t : Nat) :
+theorem pair_ident (t : Nat) :
     A214791PrimePowers.pair t=((power t).2,(power t).1+(power t).2) := by
   induction t with
   | zero => rfl
   | succ t ih => simp only [A214791PrimePowers.pair,power,ih]
 
-private theorem to_pair_return {m t : Nat} (r : ReturnsN m t) : A214791PrimePowers.Returns m t := by
+theorem to_pair_return {m t : Nat} (r : ReturnsN m t) : A214791PrimePowers.Returns m t := by
   obtain ⟨a,b,x,y⟩:=r
   unfold A214791PrimePowers.Returns
   rw [pair_ident]
@@ -27,7 +27,7 @@ private theorem to_pair_return {m t : Nat} (r : ReturnsN m t) : A214791PrimePowe
   · refine ⟨(a:Int)+(b:Int),?_⟩
     rw [x,y];push_cast;grobner
 
-private theorem from_pair_return {m t : Nat} (ht : 2≤t) (r : A214791PrimePowers.Returns m t) :
+theorem from_pair_return {m t : Nat} (ht : 2≤t) (r : A214791PrimePowers.Returns m t) :
     ReturnsN m t := by
   unfold A214791PrimePowers.Returns at r
   rw [pair_ident] at r
@@ -48,7 +48,7 @@ private theorem from_pair_return {m t : Nat} (ht : 2≤t) (r : A214791PrimePower
   obtain ⟨a,ha⟩:=z;obtain ⟨b,hb⟩:=y
   exact ⟨a,b,by omega,hb⟩
 
-private theorem base_period {p : Nat} (pr : IsPrimeN p) (odd : ¬2∣p) :
+theorem base_period {p : Nat} (pr : IsPrimeN p) (odd : ¬2∣p) :
     ∃ h,0<h ∧ h≤p ∧ ReturnsN p (4*h) := by
   by_cases three:p=3
   · subst p;exact ⟨2,by decide,by decide,ret_of_phase (by decide) (by decide +kernel)⟩
@@ -61,7 +61,7 @@ private theorem base_period {p : Nat} (pr : IsPrimeN p) (odd : ¬2∣p) :
   have retp : ReturnsN p (4*h) := by simpa using ret
   exact ⟨h,pos,by omega,retp⟩
 
-private theorem all_periods (n : Nat) (nz : 0<n) (odd : ¬2∣n) :
+theorem all_periods (n : Nat) (nz : 0<n) (odd : ¬2∣n) :
     ∃ h,0<h ∧ h≤n ∧ ReturnsN n (4*h) := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
