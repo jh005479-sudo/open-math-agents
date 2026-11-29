@@ -126,11 +126,11 @@ theorem frobenius {p : Nat} (hp : PrimeFactor p) (t : Nat) :
   rw [hu,Nat.add_comm t p]
   rw [Nat.add_right_comm, Nat.add_mul_mod_self_left]
 
-private def power : Nat → Nat × Nat
+def power : Nat → Nat × Nat
   | 0 => (1,0)
   | n+1 => let (a,b):=power n; (b,a+b)
 
-private theorem fib_power (n : Nat) : (power n).2 = fib n := by
+theorem fib_power (n : Nat) : (power n).2 = fib n := by
   match n with
   | 0 => rfl
   | 1 => rfl
@@ -138,10 +138,10 @@ private theorem fib_power (n : Nat) : (power n).2 = fib n := by
     change (power n).2+(power (n+1)).2=fib n+fib (n+1)
     rw [fib_power n,fib_power (n+1)]
 
-private def product (x y : Nat × Nat) : Nat × Nat :=
+def product (x y : Nat × Nat) : Nat × Nat :=
   (x.1*y.1+x.2*y.2,x.1*y.2+x.2*y.1+x.2*y.2)
 
-private theorem power_add (i j : Nat) : power (i+j) = product (power i) (power j) := by
+theorem power_add (i j : Nat) : power (i+j) = product (power i) (power j) := by
   induction j with
   | zero => simp [power,product]
   | succ j ih =>
@@ -151,7 +151,7 @@ private theorem power_add (i j : Nat) : power (i+j) = product (power i) (power j
     simp only [product,power]
     congr 1 <;> grobner
 
-private theorem det_sq (p : Nat) [NeZero p] (n : Nat) :
+theorem det_sq (p : Nat) [NeZero p] (n : Nat) :
     let a : Fin p := (power n).1
     let b : Fin p := (power n).2
     (a^2+a*b-b^2)^2=1 := by
@@ -164,7 +164,7 @@ private theorem det_sq (p : Nat) [NeZero p] (n : Nat) :
     rw [eq]
     grobner
 
-private theorem zero_product {p : Nat} [NeZero p] (hp : PrimeFactor p) (x y : Fin p)
+theorem zero_product {p : Nat} [NeZero p] (hp : PrimeFactor p) (x y : Fin p)
     (eq : x*y=0) : x=0 ∨ y=0 := by
   have val := congrArg Fin.val eq
   have h : p ∣ x.val*y.val := Nat.dvd_of_mod_eq_zero (by simpa [Fin.val_mul] using val)
@@ -172,7 +172,7 @@ private theorem zero_product {p : Nat} [NeZero p] (hp : PrimeFactor p) (x y : Fi
   · exact Or.inl (Fin.ext (by simpa [Nat.mod_eq_of_lt x.isLt] using Nat.mod_eq_zero_of_dvd h))
   · exact Or.inr (Fin.ext (by simpa [Nat.mod_eq_of_lt y.isLt] using Nat.mod_eq_zero_of_dvd h))
 
-private theorem cast_frobenius {p : Nat} [NeZero p] (hp : PrimeFactor p) (t : Nat) :
+theorem cast_frobenius {p : Nat} [NeZero p] (hp : PrimeFactor p) (t : Nat) :
     (fib (2*p+t):Fin p)=(fib t:Fin p)+(fib (p+t):Fin p) := by
   rw [← natCast_add]
   apply Fin.ext
@@ -209,10 +209,10 @@ private theorem fib_seven (j : Nat) : fib (j+7)=13*(power j).1+21*(power j).2 :=
   simp only [product]
   grobner
 
-private theorem cast_zero {p : Nat} [NeZero p] {x : Nat} (h : p∣x) : (x : Fin p)=0 :=
+theorem cast_zero {p : Nat} [NeZero p] {x : Nat} (h : p∣x) : (x : Fin p)=0 :=
   Fin.ext (Nat.mod_eq_zero_of_dvd h)
 
-private theorem divides_cast {p : Nat} [NeZero p] (x : Nat) (h : (x:Fin p)=0) : p∣x :=
+theorem divides_cast {p : Nat} [NeZero p] (x : Nat) (h : (x:Fin p)=0) : p∣x :=
   Nat.dvd_of_mod_eq_zero (congrArg Fin.val h)
 
 private theorem possible {p : Nat} (hp : PrimeFactor p) (hit : 2*p∣fib (2*p+7)+8) :
