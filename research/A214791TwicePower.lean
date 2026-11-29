@@ -15,14 +15,14 @@ open Lean.Grind.Semiring
 def phase (m : Nat) [NeZero m] (k : Nat) : Fin m × Fin m :=
   ((power k).1,(power k).2)
 
-private def mul {m : Nat} (x y : Fin m × Fin m) :=
+def mul {m : Nat} (x y : Fin m × Fin m) :=
   (x.1*y.1+x.2*y.2,x.1*y.2+x.2*y.1+x.2*y.2)
 
-private theorem ph_add (m : Nat) [NeZero m] (i j : Nat) :
+theorem ph_add (m : Nat) [NeZero m] (i j : Nat) :
     phase m (i+j)=mul (phase m i) (phase m j) := by
   simp only [phase,power_add,product,mul,natCast_add,natCast_mul]
 
-private theorem period {m T : Nat} [NeZero m] (ret : phase m T=(1,0)) (k j : Nat) :
+theorem period {m T : Nat} [NeZero m] (ret : phase m T=(1,0)) (k j : Nat) :
     phase m (T*k+j)=phase m j := by
   induction k with
   | zero => simp
@@ -30,12 +30,12 @@ private theorem period {m T : Nat} [NeZero m] (ret : phase m T=(1,0)) (k j : Nat
     rw [show T*(k+1)+j=T+(T*k+j) by grobner,ph_add,ret,ih]
     apply Prod.ext <;> simp only [mul] <;> grobner
 
-private theorem index_mod {m T : Nat} [NeZero m] (ret : phase m T=(1,0)) (j : Nat) :
+theorem index_mod {m T : Nat} [NeZero m] (ret : phase m T=(1,0)) (j : Nat) :
     phase m j = phase m (j%T) := by
   conv => lhs; rw [← Nat.div_add_mod j T]
   exact period ret (j/T) (j%T)
 
-private theorem roots {p : Nat} (hp : PrimeFactor p) [NeZero p] :
+theorem roots {p : Nat} (hp : PrimeFactor p) [NeZero p] :
     p∣5 ∨ phase p p=(0,1) ∨ phase p p=(1,-1) := by
   let a : Fin p := (power p).1
   let b : Fin p := (power p).2
@@ -76,7 +76,7 @@ private theorem roots {p : Nat} (hp : PrimeFactor p) [NeZero p] :
       · change a=1;clear u q hp h;grobner
       · change b= -1;clear u q hp h;grobner
 
-private theorem split_period {p : Nat} [NeZero p] (pos : 1<p) (r : phase p p=(0,1)) :
+theorem split_period {p : Nat} [NeZero p] (pos : 1<p) (r : phase p p=(0,1)) :
     phase p (p-1)=(1,0) := by
   have step := ph_add p (p-1) 1
   rw [show p-1+1=p by omega,r,show phase p 1=(0,1) from rfl] at step
@@ -84,7 +84,7 @@ private theorem split_period {p : Nat} [NeZero p] (pos : 1<p) (r : phase p p=(0,
   have g:=congrArg Prod.snd step
   apply Prod.ext <;> dsimp [mul] at * <;> grobner
 
-private theorem inert_period {p : Nat} [NeZero p] (r : phase p p=(1,-1)) :
+theorem inert_period {p : Nat} [NeZero p] (r : phase p p=(1,-1)) :
     phase p (2*(p+1))=(1,0) := by
   have half : phase p (p+1)=(-1,0) := by
     rw [ph_add,r,show phase p 1=(0,1) from rfl]
@@ -92,13 +92,13 @@ private theorem inert_period {p : Nat} [NeZero p] (r : phase p p=(1,-1)) :
   rw [show 2*(p+1)=(p+1)+(p+1) by omega,ph_add,half]
   apply Prod.ext <;> dsimp [mul] <;> grobner
 
-private theorem split_index {p : Nat} (pos : 1<p) (e : Nat) : ∃ u, p^e=(p-1)*u+1 := by
+theorem split_index {p : Nat} (pos : 1<p) (e : Nat) : ∃ u, p^e=(p-1)*u+1 := by
   have eq : p=(p-1)+1 := by omega
   induction e with
   | zero => exact ⟨0,by simp⟩
   | succ e ih => obtain ⟨u,hu⟩:=ih;exact ⟨u*p+1,by rw [Nat.pow_succ,hu];grobner⟩
 
-private theorem inert_index {p : Nat} (pos : 1<p) (e : Nat) :
+theorem inert_index {p : Nat} (pos : 1<p) (e : Nat) :
     (∃ u, p^e=(p+1)*u+1) ∨ (∃ u, p^e=(p+1)*u+p) := by
   have eq : p=(p-1)+1 := by omega
   induction e with
