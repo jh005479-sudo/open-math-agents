@@ -135,4 +135,72 @@ theorem residual_third (a b : ℕ) (ha : 2≤a) (hb : b%3=1) :
   refine ⟨w,y,z,?_⟩
   exact (show ((4^(2+i)*(8*b+7)+1:ℕ):ℤ)=49+48*((h-1:ℕ):ℤ) by exact_mod_cast E).trans e
 
+private theorem local_condition (t : ℕ) (h : ∃ w y z : ℤ, 9+4*(t:ℤ)=w^2+3^2*(1+2*y^2+2*z^2)) :
+    t%3=1 ∨ 9 ∣ t := by
+  obtain ⟨w,y,z,e⟩ := h
+  have rem : w^2%3 = (t:ℤ)%3 := by
+    have E : 9+4*(t:ℤ)=w^2+9*(1+2*y^2+2*z^2) := by linarith only [e]
+    omega
+  have m : w ≡ w%3 [ZMOD 3] := by simp [Int.ModEq]
+  have q : w^2%3=(w%3)^2%3 := m.pow 2
+  rcases (show w%3=0 ∨ w%3=1 ∨ w%3=2 by omega) with hw|hw|hw
+  · right
+    have W : w=3*(w/3) := by omega
+    have E : 4*(t:ℤ)=9*((w/3)^2+2*y^2+2*z^2) := by nlinarith only [e,congrArg (fun v:ℤ => v^2) W]
+    omega
+  · left; rw [hw] at q; norm_num at q; omega
+  · left; rw [hw] at q; norm_num at q; omega
+
+/-- An exact arithmetic criterion on every input 9+4t, with no restriction modulo three. -/
+theorem complete_criterion (t : ℕ) :
+    (∃ w y z : ℤ, 9+4*(t:ℤ)=w^2+3^2*(1+2*y^2+2*z^2)) ↔
+      (t%3=1 ∨ 9 ∣ t) ∧ ∀ i j : ℕ, t ≠ 4^i*(8*j+7) := by
+  constructor
+  · intro h
+    refine ⟨local_condition t h,?_⟩
+    obtain ⟨a,b,c,e⟩ := to_three_squares t h
+    exact fun i j hbad => excluded i j a b c (e.trans hbad)
+  · rintro ⟨first,valid⟩
+    rcases first with cl|⟨u,rfl⟩
+    · exact (arithmetic_criterion t cl).mpr valid
+    · have ok (i j : ℕ) : u ≠ 4^i*(8*j+7) := by
+        intro bad; apply valid i (9*j+7); rw [bad]; ring
+      obtain ⟨a,b,c,e⟩ := OMAmo302465R1H1Legendre.legendre_three_squares u ok
+      exact construct (9*u) (3*a) (3*b) (3*c) (by rw [← e]; ring) (dvd_mul_right ..) (dvd_mul_right ..)
+
+/-- On all n = 17+16k, the only obstruction to using x=3 is n modulo 9. -/
+theorem sixteen_class (k : ℕ) :
+    (∃ w y z : ℤ, 17+16*(k:ℤ)=w^2+3^2*(1+2*y^2+2*z^2)) ↔
+      (17+16*k)%3=1 ∨ 9 ∣ (17+16*k) := by
+  let t := 2+4*k
+  have E : 17+16*(k:ℤ)=9+4*(t:ℤ) := by dsimp [t]; ring
+  rw [E,complete_criterion]
+  have valid (i j : ℕ) : t ≠ 4^i*(8*j+7) := by
+    intro eq
+    cases i with
+    | zero => simp at eq; dsimp [t] at eq; omega
+    | succ i =>
+      have dvd : 4 ∣ t := ⟨4^i*(8*j+7),by rw [eq,pow_succ]; ring⟩
+      dsimp [t] at dvd; omega
+  constructor
+  · rintro ⟨h,_⟩; dsimp [t] at h; omega
+  · intro h; exact ⟨by dsimp [t]; omega,valid⟩
+
+/-- In every outstanding exponent class, x=3 succeeds exactly for the four
+quadratic residues of n modulo nine. -/
+theorem residual_exact (a b : ℕ) (ha : 2≤a) :
+    (∃ w y z : ℤ, ((4^a*(8*b+7)+1:ℕ):ℤ)=w^2+3^2*(1+2*y^2+2*z^2)) ↔
+    let n := 4^a*(8*b+7)+1
+    n%9=0 ∨ n%9=1 ∨ n%9=4 ∨ n%9=7 := by
+  obtain ⟨i,rfl⟩ := Nat.exists_eq_add_of_le ha
+  let k := 4^i*(8*b+7)
+  have pos : 0<k := Nat.mul_pos (by positivity) (by omega)
+  have E : 4^(2+i)*(8*b+7)+1 = 17+16*(k-1) := by
+    have eq : 4^(2+i)*(8*b+7)+1=16*k+1 := by dsimp [k]; rw [pow_add]; ring
+    omega
+  rw [E]; push_cast
+  change (∃ w y z : ℤ, 17+16*((k-1:ℕ):ℤ)=_) ↔ _
+  apply (sixteen_class (k-1)).trans
+  omega
+
 end SunThree
