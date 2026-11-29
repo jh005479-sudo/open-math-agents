@@ -21,7 +21,7 @@ private theorem odd_det (m : Nat) [NeZero m] (j : Nat) : det (phase m (2*j+1))= 
     rw [show 2*(j+1)+1=(2*j+1)+2 by omega,ph_add,show phase m 2=(1,1) from rfl]
     dsimp [mul,det] at *;grobner
 
-private theorem inverse_odd {m : Nat} [NeZero m] (i j : Nat) (odd : j%2=1)
+theorem inverse_odd {m : Nat} [NeZero m] (i j : Nat) (odd : j%2=1)
     (ret : phase m (i+j)=(1,0)) : (phase m i).2=(phase m j).2 := by
   rw [ph_add] at ret
   have u:=congrArg Prod.fst ret
