@@ -48,13 +48,13 @@ theorem ret_multiple {m T : Nat} (r : ReturnsN m T) (k : Nat) : ReturnsN m (T*k)
   obtain ⟨c,d,hu,hv⟩:=expand ha hb k
   exact ⟨k*a+m*c,k*b+m*d,by grobner,by grobner⟩
 
-private theorem lift {m p T : Nat} (r : ReturnsN m T) (div : p∣m) : ReturnsN (m*p) (T*p) := by
+theorem lift {m p T : Nat} (r : ReturnsN m T) (div : p∣m) : ReturnsN (m*p) (T*p) := by
   obtain ⟨a,b,ha,hb⟩:=r
   obtain ⟨c,d,hu,hv⟩:=expand ha hb p
   obtain ⟨s,hs⟩:=div
   exact ⟨a+s*c,b+s*d,by grobner,by grobner⟩
 
-private theorem coprime_ret {a b T : Nat} (cop : a.Coprime b) (ra : ReturnsN a T) (rb : ReturnsN b T) :
+theorem coprime_ret {a b T : Nat} (cop : a.Coprime b) (ra : ReturnsN a T) (rb : ReturnsN b T) :
     ReturnsN (a*b) T := by
   obtain ⟨u,v,h,g⟩:=ra
   obtain ⟨w,z,hb,gb⟩:=rb
@@ -64,9 +64,9 @@ private theorem coprime_ret {a b T : Nat} (cop : a.Coprime b) (ra : ReturnsN a T
   obtain ⟨s,hs⟩:=cop.mul_dvd_of_dvd_of_dvd (show a∣(power T).2 from ⟨v,g⟩) (show b∣(power T).2 from ⟨z,gb⟩)
   exact ⟨r,s,by omega,hs⟩
 
-private def IsPrimeN (p : Nat) : Prop := 1<p ∧ ∀ d : Nat, d∣p → d=1 ∨ d=p
+def IsPrimeN (p : Nat) : Prop := 1<p ∧ ∀ d : Nat, d∣p → d=1 ∨ d=p
 
-private theorem choose_prime (m : Nat) (hm : 1<m) : ∃ p, IsPrimeN p ∧ p∣m := by
+theorem choose_prime (m : Nat) (hm : 1<m) : ∃ p, IsPrimeN p ∧ p∣m := by
   induction m using Nat.strongRecOn with
   | ind m ih =>
     by_cases reducible : ∃ d : Nat, d∣m ∧ 1<d ∧ d<m
@@ -84,19 +84,19 @@ private theorem choose_prime (m : Nat) (hm : 1<m) : ∃ p, IsPrimeN p ∧ p∣m 
         · subst d;simp at hd;omega
         · exact Or.inl (by omega)
 
-private theorem cp_of_prime {p m : Nat} (prime : IsPrimeN p) (nd : ¬p∣m) : p.Coprime m := by
+theorem cp_of_prime {p m : Nat} (prime : IsPrimeN p) (nd : ¬p∣m) : p.Coprime m := by
   rcases prime.2 _ (Nat.gcd_dvd_left p m) with h|h
   · exact h
   · exact False.elim (nd (h ▸ Nat.gcd_dvd_right p m))
 
-private theorem euclid {p : Nat} (prime : IsPrimeN p) : PrimeFactor p := by
+theorem euclid {p : Nat} (prime : IsPrimeN p) : PrimeFactor p := by
   refine ⟨prime.1,?_⟩
   intro x y h
   by_cases hx : p∣x
   · exact Or.inl hx
   · exact Or.inr ((cp_of_prime prime hx).dvd_of_dvd_mul_left h)
 
-private theorem peel {p : Nat} (hp : 1<p) (m : Nat) (hm : 0<m) :
+theorem peel {p : Nat} (hp : 1<p) (m : Nat) (hm : 0<m) :
     ∃ e r, m=p^e*r ∧ ¬p∣r := by
   induction m using Nat.strongRecOn with
   | ind m ih =>
@@ -111,7 +111,7 @@ private theorem peel {p : Nat} (hp : 1<p) (m : Nat) (hm : 0<m) :
 
 def Clean (m : Nat) := ¬2∣m ∧ ¬3∣m ∧ ¬5∣m
 
-private theorem clean_div {m r : Nat} (ok : Clean m) (d : r∣m) : Clean r :=
+theorem clean_div {m r : Nat} (ok : Clean m) (d : r∣m) : Clean r :=
   ⟨fun h=>ok.1 (Nat.dvd_trans h d), fun h=>ok.2.1 (Nat.dvd_trans h d),
     fun h=>ok.2.2 (Nat.dvd_trans h d)⟩
 
@@ -134,7 +134,7 @@ private theorem large_period {p : Nat} (prime : IsPrimeN p) (ok : Clean p) :
     rw [show 4*((p+1)/2)=2*(p+1) by omega]
     exact ret_of_phase pos (inert_period inert)
 
-private theorem pp_period {p : Nat} (prime : IsPrimeN p) (ok : Clean p) (e : Nat) :
+theorem pp_period {p : Nat} (prime : IsPrimeN p) (ok : Clean p) (e : Nat) :
     ∃ h, 0<h ∧ ReturnsN (p^(e+1)) (4*h) ∧ 7*h≤4*p^(e+1) := by
   induction e with
   | zero => simpa using large_period prime ok
