@@ -6,6 +6,8 @@ $$
 $$
 The interval has width $4.56\times10^{-13}$. Butera and Pernici tabulated $[0.66279897190,0.662798972844913]$, about 2,072 times wider. Kong reported the narrower numerical range $(0.662798972831,0.662798972845)$ from interpolated strip data. Both endpoints here follow from an infinite-lattice strip theorem with directed integer arithmetic. The exact value remains open. [Butera and Pernici, Table VII](https://arxiv.org/pdf/1206.0872#page=13) · [Kong, Section IV](https://arxiv.org/pdf/cond-mat/0610690#page=7)
 
+An October 19 public certificate by calgulbenkian reports the tighter interval $[0.6627989728337138109756,0.6627989728337490653104]$ using strip widths 22 and 24. Its documented verifier uses about 6.5 GB of memory. Our independent computation uses strip widths 20 and 22 and peaked at 69.3 MiB on Python 3.12.14 with NumPy 2.3.5. This provides a reproducible option for machines with limited memory. [Earlier certificate and reproduction details](https://github.com/elder-plinius/V3R1T4S/pull/487)
+
 ## From a finite cylinder to the infinite grid
 
 For a row of $n$ cells with periodic horizontal boundary, let masks $S,T\subseteq\{0,\ldots,n-1\}$ specify the vertical dimers arriving from the preceding row and leaving for the next one. If $S$ and $T$ intersect, the matrix entry $B_n(S,T)$ is zero. Otherwise it counts all matchings of the cycle $C_n$ after removing $S\cup T$. This allows a monomer on any remaining unmatched site. Write $\beta_n$ for the spectral radius of $B_n$.
