@@ -1,0 +1,26 @@
+{
+  "result": {
+    "doubling_change_meV": [
+      -0.0001014,
+      -4.51e-05,
+      -3.03e-05
+    ],
+    "tail_multiplier_1": {
+      "q90_meV": [
+        83.67,
+        84.5944,
+        85.5561
+      ],
+      "q90_rho1_minus_rho0_meV": 1.8861
+    },
+    "tail_multiplier_2": {
+      "q90_meV": [
+        83.6699,
+        84.5944,
+        85.5561
+      ],
+      "q90_rho1_minus_rho0_meV": 1.8862
+    }
+  },
+  "tolerance": "1e-8"
+}
