@@ -1,0 +1,13 @@
+{
+  "result": {
+    "release_frame": {
+      "DES-Dovekie": -1.11697,
+      "DES-SN5YR": -1.26947
+    },
+    "single_redshift": {
+      "DES-Dovekie": -1.13412,
+      "DES-SN5YR": -1.2981
+    }
+  },
+  "tolerance": "1e-8"
+}
