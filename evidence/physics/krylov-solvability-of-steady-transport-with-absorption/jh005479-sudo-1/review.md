@@ -1,6 +1,6 @@
 # Polynomial approximation of steady transport for strip-analytic absorption and sources
 
-Consider one-dimensional transport on complex $L^2(\mathbb R)$ with $A=-d/dx+c(x)$, domain $H^1(\mathbb R)$, and $\operatorname{Re}c(x)\ge\delta>0$. Can the steady field $A^{-1}g$ be recovered from $g,Ag,A^2g,\ldots$? The following sufficient condition gives explicit degree-$N$ polynomials with norm error $O(N^{-\delta/\lambda})$, where $\lambda$ depends on the available analytic strip. It applies when the accumulated absorption has different asymptotic slopes to the left and right. The necessity of the condition and the full classification remain open here. [Caruso and Michelangeli, Question 3, equations (4.4)–(4.5)](https://arxiv.org/pdf/2406.05777#page=11)
+Consider one-dimensional transport on complex $L^2(\mathbb R)$ with $A=-d/dx+c(x)$, domain $H^1(\mathbb R)$, and $\operatorname{Re}c(x)\ge\delta>0$. Can the steady field $A^{-1}g$ be recovered from $g,Ag,A^2g,\ldots$? The following sufficient condition gives explicit degree-$N$ polynomials with norm error $O(N^{-\delta/\lambda})$, where $\lambda$ depends on the available analytic strip. It applies when the accumulated absorption has different asymptotic slopes to the left and right. This sufficient condition leaves the general classification open. [Caruso and Michelangeli, Question 3, equations (4.4)–(4.5)](https://arxiv.org/pdf/2406.05777#page=11)
 
 ## A quantitative sufficient condition
 
@@ -95,3 +95,37 @@ To prove (2), set $\sigma_m H(w)=\sum_{k=0}^{m-1}(1-k/m)h_k w^k$. On every circl
 Take $c(x)=s+\tanh x$ with $s>1$ and $g(x)=e^{-x^2}$. Here $\delta=s-1$. Choose $\lambda=2$ and $a=\pi/4$. The coefficient is holomorphic on $|\operatorname{Im}z|<\pi/2$. On the closed smaller strip $|\tanh(x+iy)|\le1$, which follows by taking the ratio $(\cosh(2x)-\cos(2y))/(\cosh(2x)+\cos(2y))$ for its squared modulus. Thus $L\le s+1$. Direct integration gives $B=e^{a^2}(\pi/2)^{1/4}$. Formula (1) applies for every $s>1$. At $s=3$ the weight is constant and the coefficient integral simplifies to $r^{n+1}/(n+1)$.
 
 The Gaussian has full spatial support. For any real slope $q$ the primitive difference $(s-q)x+\log\cosh x$ is unbounded in absolute value on this support. Boundedness at $+\infty$ would require $q=s+1$, and at $-\infty$ it would require $q=s-1$. Thus this example is outside the bounded-change-of-variable hypothesis of the earlier moment criterion. The preceding derivation uses the transported orbit from the proposer's argument and obtains an independently testable positive condition and a polynomial error bound for such profiles. [Earlier moment criterion and spatial obstruction](https://github.com/NOELOO6/unsolved-science-solutions/blob/4c18bcd6a653c260d422124d1dddd12dc713fff0/physics/krylov-solvability-of-steady-transport-with-absorption/review.md) · [Earlier compact-source and bandlimited cases](https://github.com/NOELOO6/unsolved-science-solutions/blob/5a841398b439837226ef625fef3fe89d546df5f5/solutions/ARXM-30167/transport-krylov/README.md)
+
+## A sharp spectral transition for a profile with two absorption limits
+
+Fix $s>1$, $\beta>1$, and $0<\nu\le2$. Keep $c(x)=s+\tanh x$. Using the unitary Fourier transform with kernel $(2\pi)^{-1/2}e^{-ix\xi}$, define
+$$
+\widehat h_\nu(\xi)=\exp\big[-(\beta^2+\xi^2)^{\nu/2}/2\big],
+\qquad g_\nu(x)=\cosh(x)h_\nu(x).
+$$
+Each $g_\nu$ is smooth, belongs to the domain of every power of $A$, and is strictly positive everywhere. For this family the steady field belongs to the closed polynomial orbit **if and only if $\nu\ge1$**. More precisely, for $0<\nu<1$ every polynomial $p$ obeys
+$$
+\|A^{-1}g_\nu-p(A)g_\nu\|_2
+\ \ge\ e^{-\beta^\nu/2}\sqrt{\pi/s}\,
+        \exp\!\left[-\frac{s^\nu}{2\cos(\pi\nu/2)}\right]>0. \tag{3}
+$$
+At and above the threshold, (2) supplies polynomial approximants with a quantitative error bound. The earlier stretched-exponential threshold used a bounded multiplication and its bounded inverse. Here multiplication by $\cosh x$ is unbounded on the support of every source, and the failure below the threshold occurs for sources that are positive everywhere. [Earlier threshold and contour estimate](https://github.com/NOELOO6/unsolved-science-solutions/blob/4c18bcd6a653c260d422124d1dddd12dc713fff0/physics/krylov-solvability-of-steady-transport-with-absorption/review.md)
+
+**Smoothness and positivity.** For $|\operatorname{Im}z|<\beta$, the number $\beta^2+z^2$ has positive real part. Use the principal power to extend $\widehat h_\nu$ to this strip. For $z=\xi+iv$ with $|v|\le\gamma<\beta$, $(\beta^2+z^2)/\xi^2\to1$ uniformly as $|\xi|\to\infty$. Consequently
+$|\widehat h_\nu(\xi+iv)|\le C_\gamma e^{-|\xi|^\nu/4}$
+there. Choose $1<\gamma<\beta$. In the Fourier integral for the $j$th derivative, shift the contour to $\operatorname{Im}z=\gamma\,\mathrm{sign}(x)$. The bound just proved, even multiplied by $|z|^j$, makes the vertical end segments vanish. It gives $|h_\nu^{(j)}(x)|\le C_{\gamma,j}e^{-\gamma|x|}$. Thus each derivative of $g_\nu$ is in $L^2$.
+
+For $0<\nu<2$, take the probability measure $\mu$ of the $\nu/2$-stable subordinator at time $1/2$. Its Laplace transform is $\int e^{-uv}\,d\mu(u)=e^{-v^{\nu/2}/2}$ for $v\ge0$, with zero atom at $u=0$ by the limit as $v\to\infty$. Substituting $v=\beta^2+\xi^2$ expresses $\widehat h_\nu$ as a positive mixture of $e^{-u\beta^2}e^{-u\xi^2}$. Each Gaussian has strictly positive inverse transform at every real $x$. Fubini applies since the integral of the mixture in $\xi$ is finite, proving $h_\nu(x)>0$. For $\nu=2$ the mixture is the single Gaussian with $u=1/2$. [Chen, Kim and Song, subordination formula (2.13)](https://arxiv.org/pdf/0908.1509#page=8)
+
+**The positive half.** Shifting to heights $+1$ and $-1$ gives $\widehat g_\nu(\xi)=(\widehat h_\nu(\xi+i)+\widehat h_\nu(\xi-i))/2$. When $\nu\ge1$ the bound above shows $e^{b|\xi|}\widehat g_\nu\in L^1\cap L^2$ for every $0<b<1/4$. Fourier inversion gives a holomorphic extension of $g_\nu$ to $|\operatorname{Im}z|<b$ with uniformly bounded horizontal $L^2$ norms, by Plancherel. The coefficient has the required strip bounds as well. Apply (2), choosing $\lambda$ large enough that $\pi/(2\lambda)<b$.
+
+**The negative half.** Put $D=s-d/dx$ and $W(x)=\cosh x$. The identity $A(Wv)=W Dv$ gives $p(A)g_\nu=W p(D)h_\nu$ for every polynomial. The integral formula for the inverse gives $A^{-1}g_\nu=W D^{-1}h_\nu$ pointwise, since $C(x)=sx+\log\cosh x$. Thus $W\ge1$ yields
+$$
+\|A^{-1}g_\nu-p(A)g_\nu\|_2\ge
+\|D^{-1}h_\nu-p(D)h_\nu\|_2.
+$$
+Let $r_s(\xi)=(s-i\xi)^{-1}$ and $P(\xi)=p(s-i\xi)$. By Plancherel the squared norm on the right is $\int |r_s-P|^2 e^{-(\beta^2+\xi^2)^{\nu/2}}\,d\xi$. Subadditivity of the power $\nu/2$ bounds its weight below by $e^{-\beta^\nu}e^{-|\xi|^\nu}$. For completeness, the earlier contour estimate for this last weight follows by taking
+$$
+J(z)=\exp[-(iz)^\nu/(2\cos(\pi\nu/2))]
+$$
+in the open lower half-plane with the principal power. Its real boundary values satisfy $|J(\xi)|^2=e^{-|\xi|^\nu}$. In the closed lower half-plane it obeys $|J(z)|\le e^{-|z|^\nu/2}$. Closing below shows $\int_{\mathbb R}J(\xi)P(\xi)/(\xi-is)\,d\xi=0$. With $P$ replaced by $r_s$, the enclosed pole at $-is$ gives an integral of magnitude $\pi |J(-is)|/s$. In both contours a semicircular indentation at zero tends to zero because the integrand stays bounded there. Cauchy–Schwarz and $\|(\xi-is)^{-1}\|_2=\sqrt{\pi/s}$ now give (3). The threshold classifies this family of sources. The proposal's unrestricted necessary-and-sufficient classification remains open.
