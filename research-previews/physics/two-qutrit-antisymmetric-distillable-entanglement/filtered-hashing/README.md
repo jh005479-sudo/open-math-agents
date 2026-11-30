@@ -1,0 +1,49 @@
+# How much entanglement can filtering followed by hashing recover from an antisymmetric pair?
+
+Let $F$ swap the two local systems and let $\alpha_d=(I-F)/[d(d-1)]$, with $d\ge2$. On each flagged output $\sigma$, define its **hashing yield** as $h(\sigma)=\max\{0,S(A)-S(AB),S(B)-S(AB)\}$ in bits. This is an achievable rate. The parties collect many copies with the same public flag, choose the indicated direction for one-way hashing, and discard flags of zero yield. The optimum of this particular achievable-rate expression can be smaller than the distillable entanglement. [Devetak and Winter](https://arxiv.org/abs/quant-ph/0306078)
+
+1. For **every single-copy separable instrument**, the average hashing yield on $\alpha_d$ is at most $1/(d-1)$ ebit. A two-way LOCC instrument attains equality. Both local filters in the converse can have full rank.
+2. On **two qutrit copies**, allow either party at every step to measure a weighted cover by coordinate subspaces on its *joint* nine-dimensional register, and announce the outcome. After any finite number of adaptive steps, the average hashing yield is at most **one ebit per two-copy block**. Independent singlet extraction attains it. The integer certificate covers 261,121 ordered pairs of nonempty coordinate subspaces.
+
+For the question about unrestricted two-way LOCC distillation, these results leave the interval $[1/2,\log_2(5/3)]$ at $d=3$. The first result enlarges the allowed filter ranks compared with the earlier independent rank-two compression theorem, while specifying the terminal rate expression. The second allows projections such as $\operatorname{span}\{|01\rangle,|10\rangle\}$ on a pair of local qutrits. General coherent block protocols, arbitrary changes of basis between the projectors, and unrestricted terminal distillation remain open. [Earlier protocol and rank-two converse](https://github.com/jh005479-sudo/open-math-agents/tree/ad4959506c540fa8cdf554d538adff896e1800ee/research-previews/physics/two-qutrit-antisymmetric-distillable-entanglement) · [Christandl, Schuch and Winter](https://arxiv.org/abs/0910.4151) · [Rains](https://arxiv.org/abs/quant-ph/0008047)
+
+## A single filtered pair
+
+Take a product Kraus operator $A\otimes B$ and write $P=A^\dagger A$, $Q=B^\dagger B$. Let $q$ be its probability. We prove the branch inequality
+$$q\,h(\sigma)\le\frac{\mathrm{Tr}(PQ)}{d(d-1)}.$$
+Local output isometries do not affect any entropy. By the $U\otimes U$ invariance of $\alpha_d$, take $P=\operatorname{diag}(a_i)$. First take all $a_i>0$ and $q>0$. Put $s=\sum_i a_i$, $D_{jj}=s-a_j$, $b_i=Q_{ii}$, and $t=\mathrm{Tr}(DQ)=d(d-1)q$.
+
+Purify $\alpha_d$ using an orthonormal environment label $|\{i,j\}\rangle$ for each unordered pair. In the purification the two orientations $ij,ji$ have opposite amplitudes of magnitude $1/\sqrt{d(d-1)}$. Define $K_i|j\rangle=\mathrm{sign}(j-i)|\{i,j\}\rangle$ for $i\ne j$ and $K_i|i\rangle=0$. The matrix $R=D^{1/2}Q^\mathsf{T}D^{1/2}/t$ has the spectrum of Bob's normalized marginal up to zeros, since $BDB^\dagger$ has the nonzero eigenvalues of $D^{1/2}QD^{1/2}$. Tracing out Alice and Bob in the filtered purification gives Eve exactly $\mathcal L(R)$, where
+$$\mathcal L(X)=\sum_i a_iK_iD^{-1/2}XD^{-1/2}K_i^\dagger.$$
+Indeed its terms are $a_iK_iQ^\mathsf TK_i^\dagger/t$. The map is completely positive and trace preserving since $\sum_i a_i K_i^\dagger K_i=D$. Each $K_i$ sends distinct supported basis indices to distinct unordered pairs. Thus $\mathcal L\Delta=\Delta_E\mathcal L$ for complete dephasing in the displayed bases.
+
+Data processing of relative entropy, applied to $(R,\Delta R)$, and $D(R\Vert\Delta R)=S(\Delta R)-S(R)$ give
+$$S(B)-S(AB)=S(R)-S(\mathcal L R)\le S(\Delta R)-S(\mathcal L\Delta R).$$
+It therefore suffices to bound the classical entropy difference for masses $a_i b_j$ on ordered pairs $i\ne j$. Bob has label $j$ and Eve has label $e=\{i,j\}$. Dropping the weights' common normalizer $t$, the chain rule gives
+$$t[H(j)-H(e)]=\sum_{i<j} f(a_i b_j,a_j b_i)-\sum_j b_j T_j,$$
+where $f(u,v)=(u+v)h_2(u/(u+v))$ with $f(0,0)=0$, and $T_j=(s-a_j)H((a_i/(s-a_j))_{i\ne j})$. [Lindblad's data-processing theorem](https://doi.org/10.1007/BF01609396)
+
+Two elementary Shannon entropy estimates will suffice. The binary bound is $f(u,v)\le2\sqrt{uv}$. To verify it, on $0<z<1$ differentiate $\sqrt{1-z^2}-h_2((1-z)/2)$. The derivative is positive exactly when $r/\sinh r>\ln 2$ for $z=\tanh r$. This ratio decreases strictly from one to zero, and the difference vanishes at both endpoints. Also $H(p)\ge2(1-\max_i p_i)$. When $m=\max_i p_i\ge1/2$, grouping all other entries and using binary entropy concavity gives $H(p)\ge h_2(m)\ge2(1-m)$. For $m\le1/2$, use $H(p)\ge-\log_2 m\ge2(1-m)$.
+
+Put $m_j=\max_{i\ne j}a_i$ and choose a largest entry $a_\ell$. The second estimate gives $2a_j+T_j\ge2(s-m_j)$. For $j\ne\ell$, summing $a_j/[2(s-a_\ell)]$ gives $1/2$; the remaining summand is at most $a_\ell/[2(s-m_\ell)]\le1/2$. In particular,
+$$\sum_j\frac{a_j}{2a_j+T_j}\le1,\qquad
+\left(\sum_j\sqrt{a_jb_j}\right)^2\le\sum_j(2a_j+T_j)b_j,$$
+where the second inequality is weighted Cauchy–Schwarz. The binary estimate bounds the first sum in the chain rule by $(\sum_j\sqrt{a_jb_j})^2-\sum_j a_jb_j$. Subtracting $\sum b_j T_j$ gives $t[H(j)-H(e)]\le\sum_j a_jb_j=\mathrm{Tr}(PQ)$. Swapping the parties gives the other direction. Finite-dimensional continuity of the trace-weighted entropy, with zero trace contributing zero, extends the argument to singular effects.
+
+For a complete separable instrument refine every leaf to a product Kraus label. Coarse-graining cannot increase the average $h$ since the negative conditional entropies are convex and taking the maximum preserves convexity. Completeness gives $\sum_kP_k\otimes Q_k=I\otimes I$; taking the trace against $F$ gives $\sum_k\mathrm{Tr}(P_k Q_k)=d$. Summation proves the upper bound. For achievability Alice measures all coordinate-pair projectors $P_{ij}$ with Kraus scalars $1/\sqrt{d-1}$, and Bob tests the announced pair. A successful test leaves an exact singlet, and summing both ordered orientations for all pairs gives probability $1/(d-1)$.
+
+## Two copies with adaptive coordinate subspaces
+
+Use the totally antisymmetric three-qutrit purification of $\alpha_3$. On two copies, a local word has two trits. The joint amplitude of $(x,y,e)$ in the computational bases is $\pm1/6$ when, in both trit positions, Alice's, Bob's and Eve's trits are all distinct. Otherwise it is zero. Each valid pair $(x,y)$ determines the missing word $e$. For fixed values of any two registers the third is unique, so each one-register marginal is diagonal, including after restriction to a rectangle $S\times T$ of Alice and Bob words.
+
+At an Alice node a permitted local instrument has Kraus operators $\sqrt{w_U}P_U$ for $U\subseteq S$, with $\sum_{U\ni i}w_U=1$ for each $i\in S$. Bob can act in the same way on $T$. The measurement and the acting party may depend on the full public history. Along a path the state is the restricted purification scaled by the square root of the product of its weights. At a terminal rectangle let $M$ count its valid pairs. For each register $X=A,B,E$ let $n^X_j$ count occurrences of the word $j$, and let $G_X=\prod_{n^X_j>0}(n^X_j)^{n^X_j}$. The leaf's mass is $M/36$ before path weights, and $M H(X)=M\log_2 M-\log_2 G_X$ when $M>0$. Thus a nonnegative bound $b(S,T)$ in units of $1/36$ ebit holds at an arbitrary stop if
+$$G_E\le 2^{b(S,T)}\min(G_A,G_B).$$
+The test also holds for $M=0$, with empty products one.
+
+At each node the certificate supplies nonnegative rational costs $c_i$ on the acting party's coordinates. For Alice it checks $\sum_{i\in S}c_i\le b(S,T)$ and $b(U,T)\le\sum_{i\in U}c_i$ for all nonempty proper $U\subset S$. For Bob it makes the transposed checks. Summing these inequalities with the measurement weights proves that the average next-node bound cannot exceed the current one. A full-subspace outcome of weight $w$ contributes $wb(S,T)$ and leaves total weight $1-w$ at every coordinate for the other outcomes. Empty outcomes have zero probability. Induction over the adaptive protocol therefore bounds its terminal rate. All 36 units at the root are attainable on average by separately applying the optimal one-copy protocol to each qutrit pair. After a failure, both parties measure the failed pair in the coordinate basis and announce the results. Its local state becomes a known product of basis vectors, so retained singlets contribute their full hashing rate to each final block.
+
+## Replay
+
+Run `python3 check.py` with `cover-certificate.txt` in the same directory. The verifier uses Python's standard library and integer arithmetic. The text provides one row per orbit under simultaneous symbol relabeling in each coordinate, interchange of the two copies, and interchange of Alice and Bob. These symmetries preserve compatibility, the missing-symbol rule, hashing in the better direction, and the class of measurements. Each row gives the two nine-bit masks, the upper bound, and for each party a positive denominator followed by a numerator for every set bit in increasing index order. The checker expands and checks all 2,298 orbits, exact leaf entropy inequalities and every strict-subset cover inequality. Its root value is 36. The certificate came from rounding leaf values upwards and solving fractional subset-packing linear programs; replay uses only their rational dual witnesses.
+
+`HashBounds.lean` formalizes the weighted Cauchy–Schwarz step and the fractional-cover summation step. The quantum-channel, entropy and protocol arguments are in this manuscript. The supplied integer certificate is checked by `check.py`. The Lean toolchain is 4.33.1 with Mathlib revision `0df444a360eaa60ab8c11dca51a86af692955474`. Run `lake env lean HashBounds.lean` in that environment.
