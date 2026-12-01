@@ -25,3 +25,17 @@ For completeness, let f be the rectangle indicator minus its area. For uniformly
 In fact for almost every starting phase the count discrepancies are separately unbounded in both directions. For the upper assertion, boundedness from above is a T-invariant event. If it had positive measure it would have full measure by ergodicity. The same one-sided supremum g would then be finite almost everywhere, though possibly nonintegrable. Its difference g−g∘T is bounded: the identity g=max(0,f+g∘T) bounds the difference between f and max(0,f) since g∘T≥0. The integrals of min(g,K)−min(g∘T,K) vanish by invariance, and these differences are dominated by |g−g∘T|. Dominated convergence therefore gives zero integral for g−g∘T. The same inequality and zero mean of f give g−g∘T=f almost everywhere, contradicting the eigenvalue condition. Applying this argument to −f gives the lower assertion. These measure statements permit exceptional phases, including the particular phase in the OEIS question. Its two directions of unboundedness remain open.
 
 Run `python3 -I -S verify.py` for the exact finite enumeration.
+
+## Complete Lean verification of the zero-recurrence implication
+
+The accompanying [Recurrence.lean](Recurrence.lean) proves, against the registered
+OEIS A346308 definitions, that unboundedness in both directions implies
+infinitely many exact zeros. Lean checks the complete finite window certificate
+as part of the theorem. The original directional-unboundedness assertions
+remain open. The unconditional absolute-unboundedness argument and the result
+for translated levels above are written arguments.
+
+The file imports the project's OMAStatements.S_oeis_a346308 module.
+Lean 4.33.1 with mathlib 0df444a360eaa60ab8c11dca51a86af692955474 verified its
+main theorem with propext, Classical.choice and Quot.sound. The full check
+took 117.54 seconds on one core.
