@@ -89,3 +89,5 @@ Eventual claims follow from the analytic estimates. For related asymptotic work 
 
 Nine supporting lemmas in `FifthRoots.lean` were checked with Lean 4.33.1. They establish the exponent bounds, sharp extrema of the angular profile, strict separation of the other denominators, sign stability with a controlled error, and the run and rounding conclusions from their stated hypotheses. The complex-analytic estimates are proved in the text.
 
+
+The [finite-run supplement](RunExceptions.md) finds an exception at run 83 inside the numerical range reported in the source, using direct exact polynomial multiplication. It also bounds the number of exceptional runs and gives growth of the individual coefficient magnitudes outside an explicit sparse set.
