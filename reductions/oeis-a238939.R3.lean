@@ -109,14 +109,14 @@ end OMA.R_oeis_a238939_R3
 namespace OMA.R_oeis_a238939_R3
 
 /-- All decimal numbers represented by at most m nonzero decimal digits, including the empty word. -/
-private def suffixes : ℕ → Finset ℕ
-  | 0 => {0}
-  | m+1 => insert 0 (((Finset.Icc 1 9) ×ˢ suffixes m).image (fun p => p.1+10*p.2))
-
-theorem empty_mem (m : ℕ) : 0 ∈ suffixes m := by
+theorem empty_mem (m : ℕ) : 0 ∈ (Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))) m := by
+  let suffixes : ℕ → Finset ℕ := Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))
+  change 0 ∈ suffixes m
   cases m <;> simp [suffixes]
 
-theorem suffixes_card (m : ℕ) : 8*(suffixes m).card+1 ≤ 9^(m+1) := by
+theorem suffixes_card (m : ℕ) : 8*((Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))) m).card+1 ≤ 9^(m+1) := by
+  let suffixes : ℕ → Finset ℕ := Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))
+  change 8*(suffixes m).card+1 ≤ 9^(m+1)
   induction m with
   | zero => decide
   | succ m ih =>
@@ -125,19 +125,21 @@ theorem suffixes_card (m : ℕ) : 8*(suffixes m).card+1 ≤ 9^(m+1) := by
     simp only [Finset.card_product] at hi
     have nine : (Finset.Icc 1 9 : Finset ℕ).card = 9 := by decide
     rw [nine] at hi
-    simp only [suffixes]
+    change 8*(insert 0 (((Finset.Icc 1 9) ×ˢ suffixes m).image (fun p => p.1+10*p.2))).card+1 ≤ _
     rw [pow_succ (9:ℕ) (m+1)]
     omega
 
 theorem suffixes_contain_words (m : ℕ) (L : List ℕ) (hl : L.length ≤ m)
-    (hd : ∀ d ∈ L, 1 ≤ d ∧ d ≤ 9) : Nat.ofDigits 10 L ∈ suffixes m := by
+    (hd : ∀ d ∈ L, 1 ≤ d ∧ d ≤ 9) : Nat.ofDigits 10 L ∈ (Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))) m := by
+  let suffixes : ℕ → Finset ℕ := Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))
+  change Nat.ofDigits 10 L ∈ suffixes m
   induction m generalizing L with
   | zero =>
     have : L=[] := List.length_eq_zero_iff.mp (by omega)
     simp [this, suffixes]
   | succ m ih =>
     cases L with
-    | nil => exact empty_mem _
+    | nil => exact empty_mem (m+1)
     | cons a l =>
       have ha := hd a (by simp)
       have ht : Nat.ofDigits 10 l ∈ suffixes m :=
@@ -147,7 +149,9 @@ theorem suffixes_contain_words (m : ℕ) (L : List ℕ) (hl : L.length ≤ m)
       exact ⟨(a,Nat.ofDigits 10 l),Finset.mem_product.mpr ⟨Finset.mem_Icc.mpr ha,ht⟩,by simp [Nat.ofDigits_cons]⟩
 
 theorem suffixes_contain_remainders (m n : ℕ) (hz : 0 ∉ Nat.digits 10 n) :
-    n % 10^m ∈ suffixes m := by
+    n % 10^m ∈ (Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))) m := by
+  let suffixes : ℕ → Finset ℕ := Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))
+  change n % 10^m ∈ suffixes m
   rw [Nat.self_mod_pow_eq_ofDigits_take m n (by decide : 2 ≤ 10)]
   apply suffixes_contain_words
   · simp
@@ -162,12 +166,10 @@ end OMA.R_oeis_a238939_R3
 namespace OMA.R_oeis_a238939_R3
 
 /-- Check exactly m digits, padding a short number on the left with zeros. -/
-private def clean : ℕ → ℕ → Bool
-  | 0,_ => true
-  | m+1,n => (n%10 != 0) && clean m (n/10)
-
 theorem clean_join (a b r s : ℕ) (hr : r<10^a) :
-    clean (a+b) (r+10^a*s)=(clean a r && clean b s) := by
+    (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (a+b) (r+10^a*s)=((Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) a r && (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) b s) := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  change clean (a+b) (r+10^a*s)=(clean a r && clean b s)
   induction a generalizing r with
   | zero =>
     have rr : r=0 := by simpa using hr
@@ -177,13 +179,16 @@ theorem clean_join (a b r s : ℕ) (hr : r<10^a) :
     have hh : r/10 < 10^a := (Nat.div_lt_iff_lt_mul (by decide)).mpr (by simpa [pow_succ] using hr)
     simp [Nat.succ_add,clean,eq,Nat.add_mul_div_right,ih _ hh,Bool.and_assoc]
 
-theorem clean_mod (m n : ℕ) : clean m (n%10^m)=clean m n := by
+theorem clean_mod (m n : ℕ) : (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) m (n%10^m)=(Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) m n := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  change clean m (n%10^m)=clean m n
   have h := clean_join m 0 (n%10^m) (n/10^m) (Nat.mod_lt _ (by positivity))
   simpa [Nat.mod_add_div,clean] using h.symm
 
-private def fullWords (t : ℕ) : Finset ℕ := (Finset.range (10^t)).filter fun k => clean t k
-
-theorem words_card (t : ℕ) : (fullWords t).card=9^t := by
+theorem words_card (t : ℕ) : ((fun (t : ℕ) => (Finset.range (10^t)).filter fun k => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) t k = true) t).card=9^t := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  let fullWords : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (10^t)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) t k = true
+  change (fullWords t).card=9^t
   induction t with
   | zero => decide
   | succ t ih =>
@@ -213,7 +218,7 @@ theorem words_card (t : ℕ) : (fullWords t).card=9^t := by
         · apply Finset.mem_range.mpr
           rw [pow_succ]
           omega
-        · simp only [clean, Bool.and_eq_true_iff, bne_iff_ne]
+        · simp only [Bool.and_eq_true_iff, bne_iff_ne]
           have c1 : (d+10*u)%10=d := by omega
           have c2 : (d+10*u)/10=u := by omega
           exact ⟨by rw [c1]; omega,by rwa [c2]⟩
@@ -227,10 +232,10 @@ theorem words_card (t : ℕ) : (fullWords t).card=9^t := by
     have : (Finset.Icc 1 9 : Finset ℕ).card=9 := by decide
     rw [this,mul_comm]
 
-private def residue (k : ℕ) : ℕ := (3^(k%25) * (3^25%10000)^(k/25))%10000
-
-theorem residue_eq (k : ℕ) : residue k=3^k%10000 := by
-  unfold residue
+theorem residue_eq (k : ℕ) : (fun (k : ℕ) => (3^(k%25) * (3^25%10000)^(k/25))%10000) k=3^k%10000 := by
+  let residue : ℕ → ℕ := fun (k : ℕ) => (3^(k%25) * (3^25%10000)^(k/25))%10000
+  change residue k=3^k%10000
+  dsimp only [residue]
   have hh := (Nat.mod_modEq (3^25) 10000).pow (k/25)
   have h2 := hh.mul_left (3^(k%25))
   rw [←pow_mul,←pow_add,Nat.mod_add_div] at h2
@@ -238,33 +243,39 @@ theorem residue_eq (k : ℕ) : residue k=3^k%10000 := by
 
 set_option maxRecDepth 4096 in
 theorem base_census :
-    ((Finset.range 500).filter fun k => clean 4 (3^k%10000)).card=324 := by
-  simp_rw [←residue_eq]
-  decide
+    ((Finset.range 500).filter fun k => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 (3^k%10000)).card=324 := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  change ((Finset.range 500).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 (3^k%10000) = true).card=324
+  calc
+    _ = ((Finset.range 500).filter (fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 ((3^(k%25) * (3^25%10000)^(k/25))%10000) = true)).card := by
+      apply congrArg Finset.card
+      apply Finset.filter_congr
+      intro k _
+      rw [← residue_eq k]
+    _ = 324 := by decide
 
 end OMA.R_oeis_a238939_R3
 
 namespace OMA.R_oeis_a238939_R3
 
-private def orbit (t : ℕ) : Finset ℕ :=
-  (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)
-
-theorem orbit_card (t : ℕ) : (orbit t).card=500*10^t := by
-  unfold orbit
+theorem orbit_card (t : ℕ) : ((fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)) t).card=500*10^t := by
+  let orbit : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)
+  change (orbit t).card=500*10^t
+  dsimp only [orbit]
   rw [Finset.card_image_of_injOn,Finset.card_range]
   simpa only [zero_add] using suffix_injective t 0
 
-theorem orbit_zero_lt {r : ℕ} (hr : r ∈ orbit 0) : r < 10000 := by
+theorem orbit_zero_lt {r : ℕ} (hr : r ∈ (fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)) 0) : r < 10000 := by
+  let orbit : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)
   obtain ⟨k,_,rfl⟩ := Finset.mem_image.mp hr
   exact Nat.mod_lt _ (by decide)
 
 /-- Choose a four-place suffix and the block written immediately to its left. -/
-private def blocks (A B : Finset ℕ) : Finset ℕ :=
-  (A ×ˢ B).image fun p => p.1 + 10000*p.2
-
 theorem blocks_mem (A B : Finset ℕ) {u v : ℕ} (hu : u∈A) (hv : v∈B) :
-    u+10000*v ∈ blocks A B :=
-  Finset.mem_image.mpr ⟨(u,v),Finset.mem_product.mpr ⟨hu,hv⟩,rfl⟩
+    u+10000*v ∈ (fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2) A B := by
+  let blocks : Finset ℕ → Finset ℕ → Finset ℕ := fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2
+  change u+10000*v ∈ blocks A B
+  exact Finset.mem_image.mpr ⟨(u,v),Finset.mem_product.mpr ⟨hu,hv⟩,rfl⟩
 
 theorem blocks_injective (A B : Finset ℕ) (hA : ∀ a ∈ A, a<10000) :
     Set.InjOn (fun p : ℕ × ℕ => p.1+10000*p.2) (↑(A ×ˢ B) : Set (ℕ × ℕ)) := by
@@ -275,16 +286,22 @@ theorem blocks_injective (A B : Finset ℕ) (hA : ∀ a ∈ A, a<10000) :
   apply Prod.ext <;> dsimp <;> omega
 
 theorem blocks_card (A B : Finset ℕ) (hA : ∀ a ∈ A, a<10000) :
-    (blocks A B).card=A.card*B.card := by
-  rw [blocks, Finset.card_image_of_injOn (blocks_injective A B hA),Finset.card_product]
+    ((fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2) A B).card=A.card*B.card := by
+  let blocks : Finset ℕ → Finset ℕ → Finset ℕ := fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2
+  change (blocks A B).card=A.card*B.card
+  dsimp only [blocks]
+  rw [Finset.card_image_of_injOn (blocks_injective A B hA),Finset.card_product]
 
 /-- Every extension of any attainable last four digits by t arbitrary digits occurs exactly once. -/
-theorem orbit_extension (t : ℕ) : orbit t = blocks (orbit 0) (Finset.range (10^t)) := by
+theorem orbit_extension (t : ℕ) : (fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)) t = (fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2) ((fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)) 0) (Finset.range (10^t)) := by
+  let orbit : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)
+  let blocks : Finset ℕ → Finset ℕ → Finset ℕ := fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2
+  change orbit t = blocks (orbit 0) (Finset.range (10^t))
   suffices general : ∀ A : Finset ℕ, A=orbit 0 → orbit t=blocks A (Finset.range (10^t)) from general _ rfl
   intro A hA
   apply Finset.eq_of_subset_of_card_le
   · intro n hn
-    unfold orbit at hn
+    dsimp only [orbit] at hn
     have hex : ∃ k ∈ Finset.range (500*10^t), 3^k % 10^(t+4)=n := Finset.mem_image.mp hn
     let k := hex.choose
     have hk : 3^k % 10^(t+4)=n := hex.choose_spec.2
@@ -311,9 +328,14 @@ end OMA.R_oeis_a238939_R3
 namespace OMA.R_oeis_a238939_R3
 
 theorem block_filter (t : ℕ) (A : Finset ℕ) (ha : ∀ a∈A, a<10000) :
-    (blocks A (Finset.range (10^t))).filter (fun x => clean (t+4) x) =
-      blocks (A.filter fun x => clean 4 x) (fullWords t) := by
-  unfold blocks
+    ((fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2) A (Finset.range (10^t))).filter (fun x => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) x) =
+      (fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2) (A.filter fun x => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 x) ((fun (t : ℕ) => (Finset.range (10^t)).filter fun k => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) t k = true) t) := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  let fullWords : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (10^t)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) t k = true
+  let blocks : Finset ℕ → Finset ℕ → Finset ℕ := fun (A B : Finset ℕ) => (A ×ˢ B).image fun p => p.1+10000*p.2
+  change (blocks A (Finset.range (10^t))).filter (fun (x : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) x = true) =
+          blocks (A.filter fun (x : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 x = true) (fullWords t)
+  dsimp only [blocks]
   rw [Finset.filter_image]
   apply congrArg (Finset.image (fun p : ℕ × ℕ => p.1+10000*p.2))
   ext ⟨r,b⟩
@@ -332,16 +354,19 @@ theorem block_filter (t : ℕ) (A : Finset ℕ) (ha : ∀ a∈A, a<10000) :
 
 /-- Number of powers in one complete period with a nonzero digit in every tested position. -/
 theorem periodic_census (t : ℕ) :
-   ((Finset.range (500*10^t)).filter fun k => clean (t+4) (3^k%10^(t+4))).card = 324*9^t := by
-  have transfer (s : ℕ) : ((orbit s).filter fun x => clean (s+4) x).card =
-      ((Finset.range (500*10^s)).filter fun k => clean (s+4) (3^k%10^(s+4))).card := by
-    unfold orbit
+   ((Finset.range (500*10^t)).filter fun k => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) (3^k%10^(t+4))).card = 324*9^t := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  let orbit : ℕ → Finset ℕ := fun (t : ℕ) => (Finset.range (500*10^t)).image fun k => 3^k % 10^(t+4)
+  change ((Finset.range (500*10^t)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) (3^k%10^(t+4)) = true).card = 324*9^t
+  have transfer (s : ℕ) : ((orbit s).filter fun (x : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (s+4) x = true).card =
+      ((Finset.range (500*10^s)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (s+4) (3^k%10^(s+4)) = true).card := by
+    dsimp only [orbit]
     rw [Finset.filter_image,Finset.card_image_of_injOn]
     apply (show Set.InjOn (fun k : ℕ => 3^k%10^(s+4)) (↑(Finset.range (500*10^s)):Set ℕ) by
       simpa only [zero_add] using suffix_injective s 0).mono
     exact Finset.filter_subset _ _
   rw [←transfer]
-  let A := (orbit 0).filter (fun x => clean 4 x)
+  let A := (orbit 0).filter (fun (x : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) 4 x = true)
   have hA : A.card=324 := (transfer 0).trans base_census
   have eq := block_filter t (orbit 0) (fun _ => orbit_zero_lt)
   rw [←orbit_extension] at eq
@@ -349,10 +374,15 @@ theorem periodic_census (t : ℕ) :
 
 /-- The exact surviving fraction for the growing suffix checks in the residual criterion. -/
 theorem suffix_fraction (t : ℕ) :
-    (((Finset.range (500*10^t)).filter fun k => clean (t+4) (3^k)).card : ℚ)/(500*10^t) =
+    (((Finset.range (500*10^t)).filter fun k => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) (3^k)).card : ℚ)/(500*10^t) =
       (81/125 : ℚ)*(9/10)^t := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  change (((Finset.range (500*10^t)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) (3^k) = true).card : ℚ)/(500*10^t) =
+          (81/125 : ℚ)*(9/10)^t
   have hh := periodic_census t
-  simp_rw [clean_mod] at hh
+  change ((Finset.range (500*10^t)).filter fun (k : ℕ) => (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) (t+4) (3^k%10^(t+4)) = true).card = _ at hh
+  have hm (n : ℕ) : clean (t+4) (n%10^(t+4)) = clean (t+4) n := clean_mod (t+4) n
+  simp_rw [clean_mod (t+4)] at hh
   rw [hh, Nat.cast_mul, Nat.cast_pow, div_pow]
   push_cast
   ring
@@ -362,11 +392,11 @@ end OMA.R_oeis_a238939_R3
 namespace OMA.R_oeis_a238939_R3
 
 /-- Offsets of zeroless powers in any requested interval of exponents. -/
-private def hits (start N : ℕ) : Finset ℕ :=
-  (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))
-
 theorem window_bound (t start N : ℕ) (hN : N ≤ 500*10^t) :
-    8*(hits start N).card+1 ≤ 9^(t+5) := by
+    8*((fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))) start N).card+1 ≤ 9^(t+5) := by
+  let suffixes : ℕ → Finset ℕ := Nat.rec (motive := fun _ => Finset ℕ) ({0} : Finset ℕ) (fun _ prev => insert 0 (((Finset.Icc 1 9) ×ˢ prev).image (fun p => p.1+10*p.2)))
+  let hits : ℕ → ℕ → Finset ℕ := fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))
+  change 8*(hits start N).card+1 ≤ 9^(t+5)
   have hc : (hits start N).card ≤ (suffixes (t+4)).card := by
     apply Finset.card_le_card_of_injOn (fun k => 3^(start+k) % 10^(t+4))
     · intro k hk
@@ -378,7 +408,9 @@ theorem window_bound (t start N : ℕ) (hN : N ≤ 500*10^t) :
 
 /-- A uniform power-saving estimate with the digit-alphabet exponent log_10(9). -/
 theorem power_saving (start N : ℕ) (hN : 0<N) :
-    8*((hits start N).card : ℝ)+1 ≤ 59049*(N:ℝ)^(Real.logb 10 9) := by
+    8*(((fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))) start N).card : ℝ)+1 ≤ 59049*(N:ℝ)^(Real.logb 10 9) := by
+  let hits : ℕ → ℕ → Finset ℕ := fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))
+  change 8*((hits start N).card : ℝ)+1 ≤ 59049*(N:ℝ)^(Real.logb 10 9)
   let t := Nat.log 10 N
   have hu := Nat.lt_pow_succ_log_self (by decide : 1<10) N
   have hb : N ≤ 500*10^t := by
@@ -401,7 +433,9 @@ theorem power_saving (start N : ℕ) (hN : 0<N) :
 
 /-- In arbitrarily positioned long intervals, the fraction of zeroless exponents tends to zero. -/
 theorem uniform_density_zero (shift : ℕ → ℕ) :
-    Filter.Tendsto (fun N : ℕ => ((hits (shift N) N).card : ℝ)/N) Filter.atTop (nhds 0) := by
+    Filter.Tendsto (fun N : ℕ => (((fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))) (shift N) N).card : ℝ)/N) Filter.atTop (nhds 0) := by
+  let hits : ℕ → ℕ → Finset ℕ := fun (start N : ℕ) => (Finset.range N).filter fun k => 0 ∉ Nat.digits 10 (3^(start+k))
+  change Filter.Tendsto (fun N : ℕ => ((hits (shift N) N).card : ℝ)/N) Filter.atTop (nhds 0)
   have hα : Real.logb 10 9 < 1 := (Real.logb_lt_iff_lt_rpow (by norm_num) (by norm_num)).mpr (by norm_num)
   have hlim : Filter.Tendsto (fun N : ℕ => (N:ℝ)^(-(1-Real.logb 10 9))) Filter.atTop (nhds 0) :=
     (tendsto_rpow_neg_atTop (by linarith)).comp tendsto_natCast_atTop_atTop
@@ -423,12 +457,12 @@ end OMA.R_oeis_a238939_R3
 
 namespace OMA.R_oeis_a238939_R3
 
-private def known : Finset ℕ :=
-  {0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68}
-
 /-- Split the digits into an exactly m-place low word and the remaining high word. -/
 theorem split_digits (m n : ℕ) (hn : 10^m≤n) : 0 ∉ Nat.digits 10 n ↔
-    clean m n = true ∧ 0 ∉ Nat.digits 10 (n/10^m) := by
+    (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) m n = true ∧ 0 ∉ Nat.digits 10 (n/10^m) := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  change 0 ∉ Nat.digits 10 n ↔
+        clean m n = true ∧ 0 ∉ Nat.digits 10 (n/10^m)
   induction m generalizing n with
   | zero => simp [clean]
   | succ m ih =>
@@ -437,14 +471,15 @@ theorem split_digits (m n : ℕ) (hn : 10^m≤n) : 0 ∉ Nat.digits 10 n ↔
       omega
     have hd : 10^m≤n/10 := (Nat.le_div_iff_mul_le (by decide)).mpr (by simpa [pow_succ] using hn)
     rw [Nat.digits_eq_cons_digits_div (by decide) hn0,List.mem_cons,not_or]
-    rw [ih _ hd,clean,Bool.and_eq_true_iff]
+    have step : clean (m+1) n = ((n%10 != 0) && clean m (n/10)) := rfl
+    rw [ih _ hd,step,Bool.and_eq_true_iff]
     simp only [bne_iff_ne]
     rw [pow_succ',←Nat.div_div_eq_div_mul]
     aesop
 
-private def width (k : ℕ) : ℕ := Nat.log 10 k+4
-
-theorem fits_power (k : ℕ) (hk : 68<k) : 10^(width k)≤3^k := by
+theorem fits_power (k : ℕ) (hk : 68<k) : 10^((fun (k : ℕ) => Nat.log 10 k+4) k)≤3^k := by
+  let width : ℕ → ℕ := fun (k : ℕ) => Nat.log 10 k+4
+  change 10^(width k)≤3^k
   have large (n : ℕ) (hn : 12≤n) : 10000*n≤3^n := by
     induction n,hn using Nat.le_induction with
     | base => decide
@@ -452,25 +487,31 @@ theorem fits_power (k : ℕ) (hk : 68<k) : 10^(width k)≤3^k := by
   have p := Nat.pow_log_le_self 10 (show k≠0 by omega)
   have mul := Nat.mul_le_mul_right 10000 p
   calc
-    10^(width k) = 10^(Nat.log 10 k)*10000 := by rw [width,pow_add]; rfl
+    10^(width k) = 10^(Nat.log 10 k)*10000 := by dsimp only [width]; rw [pow_add]; rfl
     _ ≤ 10000*k := by simpa [mul_comm] using mul
     _ ≤ 3^k := large _ (by omega)
 
 theorem registered_range (k : ℕ) (hk : k≤68) :
-    0 ∉ Nat.digits 10 (3^k) ↔ k ∈ known := by
+    0 ∉ Nat.digits 10 (3^k) ↔ k ∈ (({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ)) := by
+  let known : Finset ℕ := ({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ)
+  change 0 ∉ Nat.digits 10 (3^k) ↔ k ∈ known
   interval_cases k <;> decide
 
-theorem known_bounded {k : ℕ} (hk : k∈known) : k≤68 := by
-  simp only [known,Finset.mem_insert,Finset.mem_singleton] at hk
+theorem known_bounded {k : ℕ} (hk : k∈(({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ))) : k≤68 := by
+  let known : Finset ℕ := ({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ)
+  simp only [Finset.mem_insert,Finset.mem_singleton] at hk
   omega
 
-def H1 : Prop := ∀ n : ℕ, 68<2*n → clean (width (2*n)) (3^(2*n)) = true →
-    0 ∈ Nat.digits 10 (3^(2*n)/10^(width (2*n)))
+def H1 : Prop := ∀ n : ℕ, 68<2*n → (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) ((fun (k : ℕ) => Nat.log 10 k+4) (2*n)) (3^(2*n)) = true →
+    0 ∈ Nat.digits 10 (3^(2*n)/10^((fun (k : ℕ) => Nat.log 10 k+4) (2*n)))
 
-def H2 : Prop := ∀ n : ℕ, 68<2*n+1 → clean (width (2*n+1)) (3^(2*n+1)) = true →
-    0 ∈ Nat.digits 10 (3^(2*n+1)/10^(width (2*n+1)))
+def H2 : Prop := ∀ n : ℕ, 68<2*n+1 → (Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))) ((fun (k : ℕ) => Nat.log 10 k+4) (2*n+1)) (3^(2*n+1)) = true →
+    0 ∈ Nat.digits 10 (3^(2*n+1)/10^((fun (k : ℕ) => Nat.log 10 k+4) (2*n+1)))
 
 theorem necessary (h : type_of% @OMA.S_oeis_a238939.main) : H1 ∧ H2 := by
+  let clean : ℕ → ℕ → Bool := Nat.rec (motive := fun _ => ℕ → Bool) (fun (_ : ℕ) => true) (fun _ prev (n : ℕ) => (n%10 != 0) && prev (n/10))
+  let known : Finset ℕ := ({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ)
+  let width : ℕ → ℕ := fun (k : ℕ) => Nat.log 10 k+4
   have ks : (known : Set ℕ) = {0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} := by
     simp [known]
   rw [← ks] at h
@@ -487,6 +528,7 @@ theorem necessary (h : type_of% @OMA.S_oeis_a238939.main) : H1 ∧ H2 := by
   exact ⟨fun n => later (2*n),fun n => later (2*n+1)⟩
 
 theorem main : H1 → H2 → type_of% @OMA.S_oeis_a238939.main := by
+  let known : Finset ℕ := ({0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} : Finset ℕ)
   intro h1 h2
   have ks : (known : Set ℕ) = {0,1,2,3,4,5,6,7,8,9,11,12,13,14,19,23,24,26,27,28,31,34,68} := by
     simp [known]
