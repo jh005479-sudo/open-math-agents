@@ -1,47 +1,33 @@
-# An upper bound of 1.513 for the residual configuration constant of cubic ice
+# A flux-resolved upper bound for the residual entropy of cubic ice
 
-In cubic ice, each oxygen shares bonds with four neighbors. Two of the four protons on these bonds must point toward that oxygen. If a periodic diamond lattice with $N$ oxygen sites has $Z$ such arrangements, its configuration constant per molecule is the thermodynamic limit of $Z^{1/N}$. The residual entropy per molecule is $k_B\log w$.
+The configuration constant per oxygen of the diamond-lattice ice model satisfies **$w<1.51171$**. The previous 21-bit transfer certificate gave $w<1.513$. With NOELOO6’s independently posted lower endpoint, the interval becomes $[1.506717705,1.51171]$, removing about 20.5% of the previous interval width. The machine-readable claim uses the published lower bound $1.5053744189$ of Srimani, Verstraëte and Yang. The residual entropy in units of $k_B$ is $\log w$. Its exact value remains open. [Earlier transfer certificate](https://github.com/jh005479-sudo/open-math-agents/tree/87ee1d66889c212fe42b1b5d9feeff49e86c1a26/research-previews/physics/diamond-lattice-ice-residual-entropy) · [NOELOO6’s lower bound](https://github.com/lefttosolve2/open-math-agents/pull/146906#issuecomment-7276516251) · [Srimani, Verstraëte and Yang](https://arxiv.org/html/2611.29726v1)
 
-**We obtain $w<1.513$.** Chen and Ran's previous cubic upper bound was $1.52769873835$. The certified interval here uses the lower bound $1.5053744189$ of Srimani, Verstraëte and Yang. Combining the new ceiling with NOELOO6's separate figure-eight and polygon certificate on the proposal gives the narrower interval $[1.506717705,1.513]$. The exact constant remains open. [Chen and Ran, Eq. (4)](https://arxiv.org/html/2608.07613v2) · [Srimani, Verstraëte and Yang, diamond-lattice application of Theorem 1.1](https://arxiv.org/html/2611.29726v1) · [NOELOO6's lower-bound certificate](https://github.com/lefttosolve2/open-math-agents/pull/146906#issuecomment-7276516251)
+## Comparing finite quotients with the crystal
 
-## Why a thin periodic graph gives an upper bound for a three-dimensional crystal
+In primitive-cell coordinates write $U_x,V_x$ for the two oxygen sublattices, where $x\in\mathbb Z^3$. Vertex $V_x$ is adjacent to $U_x,U_{x+e_1},U_{x+e_2},U_{x+e_3}$. These coordinates use the three translation vectors $(0,2,2),(2,0,2),(2,2,0)$ of the proposal. In an ice orientation each oxygen has two incoming and two outgoing arrows. Marking the bonds directed from $V$ to $U$ therefore gives a bijection with edge sets of degree two everywhere. Write $Z$ for either count. [Proposal](https://github.com/lefttosolve2/open-math-agents/pull/146906)
 
-Use the proposal's two sublattices. The oxygen sites of the first sublattice form a lattice with basis $(0,2,2),(2,0,2),(2,2,0)$. These three vectors lie in the sublattice and the determinant has absolute value 16, its index in $\mathbb Z^3$. Write $U_x$ for the site with integer coordinates $x$ in this basis and $V_x=U_x+(1,1,1)$. The four neighbors of $V_x$ are $U_x,U_{x+e_1},U_{x+e_2},U_{x+e_3}$. Selecting a bond when its arrow points from $V$ to $U$ gives a bijection between ice orientations and edge sets of degree two at every vertex.
+For each $M>24$ quotient the cells by the map $x\mapsto t=4x_1+5x_2+24x_3\pmod M$. It is onto since $5-4=1$. In the quotient $H_M$ each $V_t$ sees four distinct vertices $U_t,U_{t+4},U_{t+5},U_{t+24}$. Let $L$ be the kernel of the quotient map. Doubling a single basis period of $L$ gives a graph two-cover. Csikvári and Imolay’s Theorem 1.7 bounds the Eulerian orientation count of that cover by the square of the base count. Doubling the three periods successively and iterating shows that every quotient by $2^jL$ has normalized log count at most $\log Z(H_M)/(2M)$. For fixed $M$ the shortest nonzero period tends to infinity with $j$. These graphs and the proposal’s cubic tori have the same local limit. Interleaving the sequences and applying Theorem 1.3 of Bencs, Borbényi and Csikvári gives the common limiting normalized log count $\log w$. Thus $w^{2M}\le Z(H_M)$ for each $M>24$. [Csikvári and Imolay](https://arxiv.org/pdf/1905.06678) · [Bencs, Borbényi and Csikvári](https://arxiv.org/html/2409.18012v1)
 
-For every integer $M>20$, label each cell by $t=3x_1+4x_2+20x_3\pmod M$. This label is onto because $4-3=1$. The quotient $H_M$ has $2M$ vertices and $V_t$ is joined to $U_t,U_{t+3},U_{t+4},U_{t+20}$. The four neighbors are distinct. Let $L$ be the period lattice, the kernel of this label.
+## Flux of the moving cut
 
-Csikvári and Imolay's Theorem 1.7 gives $Z(H')\le Z(H)^2$ whenever $H'$ is a graph two-cover of $H$, with the required indegree pulled back from each base vertex. Here the indegree is two throughout. Replacing one basis period of $L$ by twice that period makes an index-two subgroup. The graph quotient by this subgroup covers the original quotient twice, with the same four labeled neighbors at every site. Doubling the three periods in succession produces the quotient by $2L$. Iterating shows that the configuration count per vertex on every quotient by $2^j L$ is bounded by $Z(H_M)^{1/(2M)}$. [Csikvári and Imolay, Theorem 1.7](https://arxiv.org/pdf/1905.06678)
+Process $V_t$ with $U_{t+4}$, writing $e$ for membership of their common bond. Three queues keep track of bonds between successive pairs. Their delays are respectively four steps from $U_{t+4}$ to $V_{t+4}$, one step from $V_t$ to $U_{t+5}$ and twenty steps from $V_t$ to $U_{t+24}$. Let $x,y,z$ be the three oldest bits and $X,Y,Z$ their replacements. The two vertex degrees require
 
-For fixed $M$, all nonzero period lengths of $2^j L$ grow without bound as $j$ grows. These finite graphs converge locally to the diamond lattice and have the same limiting logarithmic count per vertex as the proposal's cubic tori. One can interleave the two sequences and apply Theorem 1.3 of Bencs, Borbényi and Csikvári. Consequently $w^{2M}\le Z(H_M)$ for every $M>20$. The order of the limits matters here. First take the infinite-crystal limit of the covers for each fixed $M$. Then let $M$ grow in the inequality just obtained. [Bencs, Borbényi and Csikvári, Theorem 1.3](https://arxiv.org/html/2409.18012v1)
+$$x+e+Y+Z=2,\qquad y+z+e+X=2.$$
 
-## Counting along the tube
+Each legal choice appends $X,Y,Z$ to the corresponding queues. It follows that $(1-x)+y+z=(1-X)+Y+Z$. Complement all four bits of the first queue. The total number $m$ of ones in the resulting 25-bit word is then conserved. Global reversal exchanges the sectors $m$ and $25-m$ by a permutation, so their transfer matrices have identical spectra. Let $T_m$ count legal successors within sector $m$, and $T$ be their direct sum. The periodic configurations of $H_M$ are in bijection with length-$M$ closed walks starting at the named cut. Queue transport identifies the two recorded ends of each labeled bond, and the degree equations enforce the two local constraints. In particular $Z(H_M)=\operatorname{tr}T^M$.
 
-At step $t$, visit $V_t$ and $U_{t+3}$ together. Their common edge carries the bit $e$. The other edges fall into three queues.
+## Integer bounds and the dominant sectors
 
-| Queue length | Origin at one step | Destination at the later step |
-|---:|---|---|
-| 3 | $U_{t+3}$ | $V_{t+3}$ |
-| 1 | $V_t$ | $U_{t+4}$ |
-| 17 | $V_t$ | $U_{t+20}$ |
+For a finite nonnegative matrix $A$ and vector $v>0$, the inequalities $av\le Av\le bv$ imply $a\le\rho(A)\le b$ by iteration and the spectral-radius formula. Within each sector the verifier constructs an integer vector, checks every component is positive, independently enumerates each legal successor, and compares the quotient $(T_m v)_i/v_i$ using exact cross multiplication. There are $\binom{25}{m}$ rows in each sector. Complementation therefore lets the 16,777,216 explicitly tested rows cover all $2^{25}$ words.
 
-Each queue records the chosen bits of edges crossing the current cut, with the first bit due now. Write $x,y,z$ for their incoming bits, respectively, and $X,Y,Z$ for the new bits placed at their far ends. The local degree equations are
+The central sector $m=12$ has minimum and maximum row quotients
 
-$$
-x+e+Y+Z=2,\qquad y+z+e+X=2.
-$$
+$$\frac{4793}{2099}\;\le\;\rho(T_{12})\;\le\;\frac{2479448}{1084972}.$$
 
-For every choice satisfying both equations, delete the three incoming bits and append the three new bits. Let $T$ count these transitions on the $2^{3+1+17}=2,097,152$ states. A configuration on $H_M$ determines one closed walk of length $M$ starting at the named cut before step zero. Conversely, the closed walk with its local choices determines one periodic configuration, since queue transport matches the two ends of every bond. Hence $Z(H_M)=\operatorname{tr}(T^M)$. The count uses labeled cells and edges.
+In particular $1.511<\sqrt{\rho(T_{12})}<1.51171$. Every $m\le11$ has $\sqrt{\rho(T_m)}<1.508$. Sectors 12 and 13 consequently attain the spectral radius of this screw transfer matrix, separated from all remaining flux sectors. Now $\operatorname{tr}T^M\le 2^{25}\rho(T)^M$ by summing the $M$th powers of the eigenvalues with algebraic multiplicity. Applying the finite-cover comparison for every $M$ and passing to $2M$-th roots gives $w\le\sqrt{\rho(T)}<1.51171$. The lower spectral estimate applies to the screw quotient; the three-dimensional lower endpoint comes from the independent sources above.
 
-## Verifying the ceiling
+## Replay
 
-The checker builds a positive integer vector $v$, then tests every state in ordinary integer arithmetic. At each state it independently reconstructs the legal successors by choosing $e,Y$ and solving the two equations for $X,Z$. The largest ratio found was
+Run `python3.12 -I -S run.py`. The program requires only the Python standard library. It starts each weight at 2,000,000 and uses candidate updates $v\leftarrow 2+\lfloor 7Tv/16\rfloor$, with the floor componentwise. It makes 200 updates for $m=12$ and 160 for the other sectors. The generator packs fixed-population groups in 24-bit fields, exchanging the two ten-bit halves of the long queue after every ten updates. The final verifier decodes the fields and checks the uncompressed scalar row inequalities. The certificate rests on those comparisons, independent of the convergence rate or precision of the generator. The final line prints the claimed interval. [Verifier](run.py) · [Claim](claim.json)
 
-$$
- b=\max_i (Tv)_i/v_i=14621159/6387104 < (1513/1000)^2.
-$$
-
-Nonnegativity gives $T^M v\le b^M v$. In particular each diagonal entry of $T^M$ is at most $b^M$, so $w^{2M}\le 2^{21} b^M$. Taking $2M$-th roots and passing to the limit proves $w\le\sqrt b<1.513$.
-
-The vector generator uses 238 iterations with packed integers, starting at one. Each step combines neighboring entries, multiplies by 29, shifts right six bits, keeps the low 24 bits and adds 16. Packing accelerates the construction. Only the positivity and component comparisons on the fully decoded vector are hypotheses of the bound. All final comparisons use Python integers with unbounded precision. A separate scalar C implementation regenerated the vector and obtained the same maximum ratio. A second check counted small quotients both directly from the four neighbors of every $V_t$ and from periodic queue bits. The two methods counted 306 configurations for $M=5$ with labeled parallel edges and 1,266 for $M=7$.
-
-Run `python3 -I -S run.py` with Python 3.12. The program uses the standard library. The final line reports the interval in the proposal's certified format. The scalar C replay and small-quotient enumeration were additional development checks. [Checker](run.py) · [Claim](claim.json)
+Chen and Ran’s 262,144-state cubic-ice transfer operator supplies an earlier upper bound of $1.52769873835$. This calculation uses their general transfer-matrix approach, the two-cover comparison in the earlier preview, a different quotient, and the conserved flux to certify every row of the larger matrix. [Chen and Ran, Sections 3 and 4](https://arxiv.org/html/2608.07613v2)
