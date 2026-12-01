@@ -1,0 +1,32 @@
+{
+  "budget": 10,
+  "range": 2135,
+  "first_missing_for_winner": 2136,
+  "number_of_distinct_signed_totals_for_winner": 5411,
+  "experiments": [
+    {
+      "algorithm": "bitset",
+      "disjoint_slices": 1562,
+      "tested": 248988825415,
+      "unique_winner": [
+        1,
+        11,
+        355,
+        416
+      ],
+      "source_sha256": "67473f156b9e1f550c8cc63e7b08ddb8b4414ab94273bd809793c41d4fab42eb"
+    },
+    {
+      "algorithm": "minimum cost",
+      "disjoint_slices": 781,
+      "tested": 31243117752,
+      "unique_winner": [
+        1,
+        11,
+        355,
+        416
+      ],
+      "source_sha256": "3c251c9d71263347638c2eb20cae25f76817e9ba4791477f21022bf24dd74d9d"
+    }
+  ]
+}
