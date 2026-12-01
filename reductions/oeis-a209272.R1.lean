@@ -26,22 +26,25 @@ residual criterion concerns the ordinary averages of logarithmic digits.
 
 namespace OMA.SquarefreeConvergents
 
-private noncomputable def primeWeight (p : ℕ) : ℝ := if p.Prime then 1/(p:ℝ)^2 else 0
-
-theorem weight_nonneg (p : ℕ) : 0 ≤ primeWeight p := by
-  unfold primeWeight
+theorem weight_nonneg (p : ℕ) : 0 ≤ (fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0) p := by
+  let primeWeight : ℕ → ℝ := fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0
+  change 0 ≤ primeWeight p
+  dsimp only [primeWeight]
   split <;> positivity
 
 theorem odd_end_bound (J : ℕ) :
-    (∑ p ∈ Finset.range (2*J+5), primeWeight p) ≤
+    (∑ p ∈ Finset.range (2*J+5), (fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0) p) ≤
       35/72 - 1/(4*((J:ℝ)+2)) := by
+  let primeWeight : ℕ → ℝ := fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0
+  change (∑ p ∈ Finset.range (2*J+5), primeWeight p) ≤
+          35/72 - 1/(4*((J:ℝ)+2))
   induction J with
   | zero => norm_num [Finset.sum_range_succ,primeWeight]
   | succ J ih =>
     let x : ℝ := J
     have h0 : 0 ≤ x := by positivity
     have oddBound : primeWeight (2*J+5) ≤ 1/(2*x+5)^2 := by
-      unfold primeWeight
+      dsimp only [primeWeight]
       split
       · norm_num [x]
       · positivity
@@ -61,7 +64,9 @@ theorem odd_end_bound (J : ℕ) :
     dsimp [x] at oddBound small
     linarith
 
-theorem prime_weight_sum (T : ℕ) : (∑ p ∈ Finset.range T, primeWeight p) ≤ 35/72 := by
+theorem prime_weight_sum (T : ℕ) : (∑ p ∈ Finset.range T, (fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0) p) ≤ 35/72 := by
+  let primeWeight : ℕ → ℝ := fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0
+  change (∑ p ∈ Finset.range T, primeWeight p) ≤ 35/72
   have h := Finset.sum_le_sum_of_subset_of_nonneg (f:=primeWeight)
     (Finset.range_mono (show T ≤ 2*T+5 by omega)) (fun p _ _ => weight_nonneg p)
   have tail : 0 ≤ 1/(4*((T:ℝ)+2)) := by positivity
@@ -72,10 +77,11 @@ end OMA.SquarefreeConvergents
 namespace OMA.SquarefreeConvergents
 open Finset
 
-private def hits (A B N p : ℕ) : Finset ℕ := (Icc 1 N).filter (fun k => p.Prime ∧ p*p ∣ A*k+B)
-
 theorem one_prime_bound {A B N p : ℕ} (ab : A.Coprime B) :
-    ((hits A B N p).card : ℝ) ≤ (N:ℝ)*primeWeight p + 1 := by
+    (((fun (A B N p : ℕ) => (Icc 1 N).filter (fun k => p.Prime ∧ p*p ∣ A*k+B)) A B N p).card : ℝ) ≤ (N:ℝ)*(fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0) p + 1 := by
+  let primeWeight : ℕ → ℝ := fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0
+  let hits : ℕ → ℕ → ℕ → ℕ → Finset ℕ := fun (A B N p : ℕ) => (Icc 1 N).filter (fun k => p.Prime ∧ p*p ∣ A*k+B)
+  change ((hits A B N p).card : ℝ) ≤ (N:ℝ)*primeWeight p + 1
   classical
   by_cases hp : p.Prime
   · have hc : (hits A B N p).card ≤ N/(p*p)+1 := by
@@ -101,7 +107,7 @@ theorem one_prime_bound {A B N p : ℕ} (ab : A.Coprime B) :
         rw [rem,eq,Nat.mod_add_div] at e
         exact e.symm
     have frac : ((N/(p*p):ℕ):ℝ) ≤ (N:ℝ)/(p*p:ℕ) := Nat.cast_div_le
-    unfold primeWeight
+    dsimp only [primeWeight]
     rw [if_pos hp]
     push_cast at frac
     have hcast : ((hits A B N p).card : ℝ) ≤ (N/(p*p):ℕ)+1 := by exact_mod_cast hc
@@ -112,11 +118,13 @@ theorem one_prime_bound {A B N p : ℕ} (ab : A.Coprime B) :
   · have emp : hits A B N p = ∅ := by simp [hits,hp]
     simp [emp,primeWeight,hp]
 
-private def bad (A B N : ℕ) : Finset ℕ := (Icc 1 N).filter (fun k => ¬ Squarefree (A*k+B))
-
 theorem bad_count {A B N T : ℕ} (Apos : 0<A) (ab : A.Coprime B)
     (limit : A*N+B < T*T) :
-    ((bad A B N).card : ℝ) ≤ (N:ℝ)*(35/72) + T := by
+    (((fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))) A B N).card : ℝ) ≤ (N:ℝ)*(35/72) + T := by
+  let primeWeight : ℕ → ℝ := fun (p : ℕ) => if p.Prime then 1/(p:ℝ)^2 else 0
+  let hits : ℕ → ℕ → ℕ → ℕ → Finset ℕ := fun (A B N p : ℕ) => (Icc 1 N).filter (fun k => p.Prime ∧ p*p ∣ A*k+B)
+  let bad : ℕ → ℕ → ℕ → Finset ℕ := fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))
+  change ((bad A B N).card : ℝ) ≤ (N:ℝ)*(35/72) + T
   classical
   have cover : bad A B N ⊆ (range T).biUnion (hits A B N) := by
     intro k hk
@@ -144,11 +152,12 @@ end OMA.SquarefreeConvergents
 namespace OMA.SquarefreeConvergents
 open Finset OMA.S_oeis_a209272
 
-private def candidates (A B C D N : ℕ) : Finset ℕ :=
-  (Icc 1 N) \ (bad A B N ∪ bad C D N)
-
-theorem mem_candidates {A B C D N k : ℕ} : k ∈ candidates A B C D N ↔
+theorem mem_candidates {A B C D N k : ℕ} : k ∈ (fun (A B C D N : ℕ) => (Icc 1 N) \ ((fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))) A B N ∪ (fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))) C D N)) A B C D N ↔
     1 ≤ k ∧ k ≤ N ∧ Squarefree (A*k+B) ∧ Squarefree (C*k+D) := by
+  let bad : ℕ → ℕ → ℕ → Finset ℕ := fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))
+  let candidates : ℕ → ℕ → ℕ → ℕ → ℕ → Finset ℕ := fun (A B C D N : ℕ) => (Icc 1 N) \ (bad A B N ∪ bad C D N)
+  change k ∈ candidates A B C D N ↔
+        1 ≤ k ∧ k ≤ N ∧ Squarefree (A*k+B) ∧ Squarefree (C*k+D)
   simp only [candidates,Finset.mem_sdiff,Finset.mem_union,bad,Finset.mem_filter,Finset.mem_Icc]
   tauto
 
@@ -156,7 +165,10 @@ theorem mem_candidates {A B C D N k : ℕ} : k ∈ candidates A B C D N ↔
 The estimate is uniform in the two primitive forms. -/
 theorem count_candidates {A B C D N T : ℕ} (ha : 0<A) (hc : 0<C)
     (hab : A.Coprime B) (hcd : C.Coprime D) (la : A*N+B<T*T) (lc : C*N+D<T*T) :
-    (N:ℝ)/36 - 2*T ≤ ((candidates A B C D N).card : ℝ) := by
+    (N:ℝ)/36 - 2*T ≤ (((fun (A B C D N : ℕ) => (Icc 1 N) \ ((fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))) A B N ∪ (fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))) C D N)) A B C D N).card : ℝ) := by
+  let bad : ℕ → ℕ → ℕ → Finset ℕ := fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))
+  let candidates : ℕ → ℕ → ℕ → ℕ → ℕ → Finset ℕ := fun (A B C D N : ℕ) => (Icc 1 N) \ (bad A B N ∪ bad C D N)
+  change (N:ℝ)/36 - 2*T ≤ ((candidates A B C D N).card : ℝ)
   have hU : bad A B N ∪ bad C D N ⊆ Icc 1 N :=
     Finset.union_subset (Finset.filter_subset _ _) (Finset.filter_subset _ _)
   have full := Finset.card_sdiff_add_card_eq_card hU
@@ -172,6 +184,8 @@ theorem bounded_candidate {A B C D : ℕ} (ha : 0<A) (hc : 0<C)
     (hab : A.Coprime B) (hcd : C.Coprime D) :
     ∃ k : ℕ, 1 ≤ k ∧ k ≤ 10000*(1+A+B+C+D) ∧
       Squarefree (A*k+B) ∧ Squarefree (C*k+D) := by
+  let bad : ℕ → ℕ → ℕ → Finset ℕ := fun (A B N : ℕ) => (Icc 1 N).filter (fun k => ¬Squarefree (A*k+B))
+  let candidates : ℕ → ℕ → ℕ → ℕ → ℕ → Finset ℕ := fun (A B C D N : ℕ) => (Icc 1 N) \ (bad A B N ∪ bad C D N)
   let S := 1+A+B+C+D
   have s0 : 0 < S := by dsimp [S]; omega
   have ba : A*(10000*S)+B < (101*S)*(101*S) := by
