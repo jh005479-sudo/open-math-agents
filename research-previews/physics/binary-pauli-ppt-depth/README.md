@@ -1,0 +1,49 @@
+# A finite entanglement-breaking depth for binary Pauli noise
+
+An arbitrary sequence of **n** positive-partial-transpose (PPT) Pauli channels on **n qubits** composes to an entanglement-breaking channel. All stages use the same Pauli labels, but each may use a different distribution, with arbitrary correlations between its qubits. There is a more precise statement at every depth. After $t\le n$ stages the error distribution is a convex combination of uniform distributions on affine translates of $t$-dimensional isotropic binary subspaces. Each such component averages over $t$ independent commuting Pauli errors and then applies one Pauli correction. At $t=n$ it measures a full stabilizer basis and prepares the correspondingly shifted basis state.
+
+Müller-Hermes proved the two-qubit two-channel theorem and obtained a decomposition in terms of his boxes and diagonals, using a classification of 252 extremal rays. The argument below recovers that case and gives the full sequence of finite-depth statements for larger binary registers. For $n>2$ we do not establish that two stages suffice or that the depth $n$ is necessary. For $n=2$ one stage can preserve entanglement, by Müller-Hermes's entangled rank-six examples. The unrestricted PPT-squared conjecture already has counterexamples in the OpenAI manuscript. The odd-exponent register argument in the earlier discussion uses a different phase-space construction. [Müller-Hermes, Theorem 6.1, Corollary 6.2 and Theorem 6.3](https://arxiv.org/abs/2006.14543) · [OpenAI, Theorems 1.2 and 1.3](https://github.com/openai/math/blob/1581d4cbdd69a0faf34b2089614fe2a814316a6a/preprints/Entanglement-with-zero-distillable-secret-key-in-local-dimension-ten-September-27-2026/paper.pdf) · [proposal and prior discussion](https://github.com/lefttosolve2/open-math-agents/pull/154988#issuecomment-7286385122)
+
+## Conditioning a PPT channel on a stabilizer syndrome
+
+Let $V=\mathbb F_2^{2n}$ with its standard nondegenerate symplectic pairing. Write $P_x$ for Pauli matrices, disregarding scalar phases in conjugations. A Pauli channel $E_p$ chooses $x$ with probability $p(x)$ and conjugates by $P_x$. Sequential channels convolve their probabilities on the additive group $V$. A channel is PPT if its normalized Choi matrix is positive after partial transpose, equivalently if transposing the output after the channel is completely positive. [Gottesman, stabilizer codes](https://arxiv.org/abs/quant-ph/9705052) · [Christandl, Müller-Hermes and Wolf, composition and Schmidt number](https://arxiv.org/abs/1807.01266)
+
+Kitzinger, Eisert and Kunjwal already used conditioning of PPT Pauli noise on a stabilizer measurement. In their proof of Theorem 2(v), equations (26)–(29) prove that the two one-check branches are positive multiples of lower-register PPT Pauli channels when nonzero. We write this step for a whole syndrome and use its logical Bell-weight bound to grow a commuting error subspace under convolution. [Kitzinger, Eisert and Kunjwal, proof of Theorem 2(v)](https://arxiv.org/html/2611.34872v1)
+
+Let $L\subset V$ be isotropic of dimension $t<n$, and take any simultaneous eigenspace $C$ of its stabilizer operators, with any admissible choice of eigenvalue signs. Choose commuting Hermitian involutions representing a basis of $L$ and form the other representatives in $L$ by their products. The projection $\Pi_C$ is the signed average of these representatives. Only the identity has nonzero trace, so $h=\dim C=2^{n-t}$. Errors in $s+L^\perp$ carry $C$ into the same syndrome space $P_s C$; different such cosets give orthogonal output spaces. Let $U:\mathbb C^h\to C$ be any isometry onto $C$ and take $U_s=P_s U$. The recovered branch is
+$$
+ B_s(X)= U_s^\dagger E_p(U X U^\dagger) U_s .
+$$
+An error $s+u$ with $u\in L^\perp$ acts on this branch by the logical unitary $R_u=U^\dagger P_u U$, up to phase. Adding an element of $L$ changes only its phase. Distinct cosets $u+L$ give Hilbert–Schmidt orthogonal logical unitaries, since $\operatorname{Tr}(\Pi_C P_v)=0$ for every $v\notin L$ by the projection expansion. There are $h^2$ such classes. Their commutation relations are those of the binary quotient $L^\perp/L$. The logical frame here is the one inherited from $C$; changing $U$ conjugates it.
+
+Put $b=p(s+L^\perp)$, where the probability of a set denotes the sum of its point weights. For every input, $\operatorname{Tr} B_s(X)=b\operatorname{Tr} X$. If $b=0$ the entire branch is zero. Otherwise $B_s/b$ is a trace-preserving logical Pauli channel with probabilities
+$$
+ w_s(u+L)=p(s+u+L)/b .
+$$
+It remains PPT: writing $T$ for the transpose on the appropriate space, the map $T B_s$ is the composition of $X\mapsto U X U^\dagger$, $T E_p$, and $Y\mapsto U_s^T Y\overline{U_s}$. Each is completely positive. Division by $b>0$ preserves this fact. A different output decoding basis gives a final unitary rotation and the same Bell overlaps in the transported basis.
+
+For any PPT state $J$ of trace one on $h\times h$, its overlap with any maximally entangled projector $F$ is at most $1/h$. Indeed $F^\Gamma$ is a unitary conjugate of the swap divided by $h$, so $F^\Gamma\le I/h$ and $\operatorname{Tr}(JF)=\operatorname{Tr}(J^\Gamma F^\Gamma)\le1/h$. For $B_s/b$ the normalized Choi matrix is diagonal in the orthonormal maximally entangled vectors obtained from its $R_u$. Its overlaps are the individual weights. Thus
+$$
+                         w_s(u+L)\le 2^{-(n-t)}\le\tfrac12 .                 \tag{1}
+$$
+All code choices, all syndromes of positive weight, and correlated Pauli distributions are covered.
+
+## Growing the commuting subspace
+
+Every finite probability vector of largest entry at most $1/2$ is a convex combination of uniform pairs of distinct points. For a direct construction, partition the unit circle into successive half-open arcs of lengths equal to the probabilities. Choose $z$ uniformly in $[0,1/2)$ and pair the labels at $z$ and $z+1/2$. They are distinct because each arc has length at most $1/2$. Choosing one of the two labels uniformly gives the original vector. Finitely many endpoints give a finite mixture, valid for real probabilities including zeros.
+
+Start with the point mass at zero. Suppose one component of the distribution already obtained is uniform on $a+L$ for an isotropic $L$ of dimension $t<n$. Draw the next Pauli error from $p$. Conditional on its logical coset $s+u+L$, addition of the independent uniform variable on $a+L$ gives the uniform distribution on $a+s+u+L$, for any internal proportions of $p$ in that coset. Inside each syndrome of positive weight, (1) and the circle construction express the logical distribution as a mixture of uniform pairs of *different* cosets $u+L,v+L$. Their two translates have equal size, are disjoint and together form
+$$
+                  a+s+u+L',\qquad L'=L+\operatorname{span}\{u+v\}.
+$$
+Since $u,v\in L^\perp$ and $u+v\notin L$, the subspace $L'$ is isotropic and has dimension $t+1$. The uniform mixture on the two cosets is uniform on their union. Summing these convex mixtures proves the induction.
+
+For a dimension-$t$ isotropic $L$, averaging conjugations by its Paulis erases the off-diagonal blocks between distinct simultaneous eigenspaces and fixes the diagonal blocks, by character orthogonality. It equals the unrecorded projective measurement of these commuting observables. Its projectors have rank $2^{n-t}$. Composing with the coset's additional Pauli correction shows that the stage-$t$ channel has a Kraus representation of ranks at most $2^{n-t}$, so its Choi state has Schmidt number at most $2^{n-t}$. At $t=n$ the projectors have rank one. This proves the announced entanglement-breaking conclusion and the stabilizer measurement-and-preparation description. Clifford changes between successive stages can be moved to the end by conjugating the intermediate Pauli channels; an arbitrary intervening unitary need not preserve these labels.
+
+Park proves eventual entanglement breaking for repeated applications of an individual PPT channel and gives three-stage statements under additional low-Schmidt-rank hypotheses. The finite construction above permits distinct binary Pauli channels and gives an explicit commuting-subspace decomposition after every stage. The recent bound-magic paper also analyzes PPT Pauli channels and their outputs under stabilizer operations, including the two-qubit extremal-ray classification. [Park](https://arxiv.org/abs/2608.13551) · [Bound magic in multi-qubit systems, Definition 2 and Theorem 2](https://arxiv.org/abs/2611.34872)
+
+## Verification
+
+Run `python3 -I check.py` using Python 3.8 or newer with its standard library. The examples start from Müller-Hermes's two-qubit rank-six cross; the three-qubit example tensors it with dephasing on an extra qubit. Different Clifford permutations and Pauli corrections yield distinct correlated stages. For all isotropic subspaces and syndromes of each supplied stage, the verifier checks (1) and directly computes every normalized logical partial-transpose sign up to a common positive denominator. It examines 172 nonzero and 10 zero-weight branches at two qubits, and 6,813 nonzero and 588 zero-weight branches at three qubits. An independent direct convolution agrees at every point with the generated coset mixture after each stage. The three-qubit mixtures in this implementation have 6, 31 and 144 components, respectively. These counts depend on the chosen pairings.
+
+The proof of the register theorem and the quantum-channel compression is in this manuscript. `Cosets.lean` checks the subgroup obtained by adjoining an order-two direction, the two-translate union, disjointness for an outside direction, and the resulting pointwise rational mass identity. Replay with `lake env lean Cosets.lean` in the project's pinned Mathlib environment.
