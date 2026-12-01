@@ -366,7 +366,30 @@ check_one() {  # $1 index, $2 phase tip; writes $BC/v.<index>.json
   rm -rf "$BC/w.$i"
 }
 TIP=$START
+# Emit an observation of this exact revision. Reporting is best-effort, outside
+# the credit/landing path, and never posts for simulations or credit sweeps.
+publish_batch_receipt() {
+  local phase=$1 idx state path merged=${MERGED:-}
+  (( DRY_RUN || CREDIT_ONLY || TOO_MANY )) && return 0
+  [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || return 0
+  local -A landed=()
+  if [[ -n $merged ]]; then for idx in "${LANDED[@]}"; do landed[$idx]=1; done; fi
+  for ((idx=0; idx<N; idx++)); do
+    path=${PATHS[$idx]}
+    [[ $path =~ $SUB_RE ]] || continue
+    state=${VERDICT[$idx]:-fault}
+    if [[ $phase == received && -z ${VERDICT[$idx]:-} ]]; then state=received
+    elif [[ -n ${landed[$idx]:-} ]]; then state=merged
+    elif (( ${HEAD_MOVED:-0} )); then state=moved
+    elif [[ $state == accepted && ${PUSH_FAILED:-0} == 1 ]]; then state=retry
+    elif [[ $state == accepted ]]; then state=passed
+    fi
+    printf '%s\0%s\0%s\0' "$path" "$state" "${REASON[$idx]:0:300}"
+  done | python3 -I "$ROOT/tools/batch_receipt.py" "$PR" "$AUTHOR" "$HEAD_SHA" "$phase" "$merged" ||
+    log "#$PR: contributor receipt unavailable; see the batch report"
+}
 if (( ! TOO_MANY && ! CREDIT_ONLY && ! SAVED )); then
+  publish_batch_receipt received >"$BC/receipt.received.log" 2>&1 &
   for kind in statements reductions proofs; do
     todo=()
     for (( i = 0; i < N; i++ )); do [[ ${KIND[$i]} == "$kind" && -z ${VERDICT[$i]} ]] && todo+=("$i"); done
@@ -511,6 +534,7 @@ batch_commit() {  # $1 parent: the commit of the landed files on it, the pull re
 }
 if (( DEFER && accepted_any && ! DRY_RUN && ! CREDIT_ONLY && ! SAVED )); then
   declare -p PATHS STATUS KIND VERDICT REASON BLOB N TOO_MANY START HEAD_SHA AUTHOR TITLE MB > "$BC/state.sh" || die "cannot save the checks"
+  publish_batch_receipt checked >"$BC/receipt.checked.log" 2>&1 &
   log "#$PR checked: it lands with the loop's next group"
   exit 10
 fi
@@ -717,8 +741,12 @@ pending=0; held_any=0
       printf '\nPending credit can be sent again by a maintainer: batch-pr with credit_only.\n'
     fi
   fi
+  if [[ ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ ]]; then
+    printf '\nRevision `%s` · [Worker run](https://github.com/%s/actions/runs/%s/attempts/%s)\n' "$HEAD_SHA" "$REPO" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+  fi
 } > "$BC/report.md"
 cat "$BC/report.md"
+publish_batch_receipt reported >"$BC/receipt.reported.log" 2>&1 &
 (( DRY_RUN || SWEEP )) && exit 0   # the sweep only logs: it runs every few hours
 # In the loop a batch whose head moved is tried again quietly; the third time it is closed (BATCH_MOVED_DIR counts).
 CLOSE_MOVED=0

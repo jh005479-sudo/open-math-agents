@@ -87,6 +87,18 @@ EOF
   git -C "$fx/ws" checkout -q main
   mkdir -p "$fx/repo/.github" "$fx/repo/tools"
   cp "$here/tools/batch_pr.sh" "$here/tools/gh_get.sh" "$fx/repo/tools/"
+  # Record what the live worker hands to the receipt transport, with no network calls.
+  cat > "$fx/repo/tools/batch_receipt.py" <<'PYTEST'
+import json, os, sys
+from pathlib import Path
+fields = sys.stdin.buffer.read().decode().split("\0")[:-1]
+report = {"head": sys.argv[3], "phase": sys.argv[4], "merge": sys.argv[5],
+          "files": dict(zip(fields[::3], fields[1::3]))}
+path = Path(os.environ["BC"]) / ("stub-receipt-" + sys.argv[4] + ".json")
+temp = path.with_suffix(".tmp")
+temp.write_text(json.dumps(report))
+temp.replace(path)
+PYTEST
 }
 run() { WS="$fx/ws" BC="$fx/bc" LANES=2 bash "$fx/repo/tools/batch_pr.sh" 7 > "$fx/out" 2> "$fx/err"; }
 due_now() {  # the held credit of batch 7 is due now: its ok marker says so (as 48 hours later)
@@ -103,14 +115,21 @@ TITLE="seven files" setup; rc=0; run || rc=$?
 
 # 2. Dry run: the report, nothing pushed, nothing commented.
 setup; main0=$(git --git-dir="$fx/origin.git" rev-parse main)
-DRY_RUN=1 run || fail "dry run failed: $(tail -3 "$fx/err")"
+ACTIONS_ID_TOKEN_REQUEST_URL=stub ACTIONS_ID_TOKEN_REQUEST_TOKEN=stub DRY_RUN=1 run || fail "dry run failed: $(tail -3 "$fx/err")"
 [[ $(git --git-dir="$fx/origin.git" rev-parse main) == "$main0" && ! -e $fx/comment.json ]] || fail "dry run changed something"
+[[ ! -f $fx/bc/stub-receipt-received.json && ! -f $fx/bc/stub-receipt-reported.json ]] || fail "dry run published a receipt"
 grep -q '3 would be merged' "$fx/out" || fail "dry run report: $(head -2 "$fx/out")"
 
 # 3. The batch: one commit, head as second parent, accepted files only, each credited, one report.
 setup; main0=$(git --git-dir="$fx/origin.git" rev-parse main)
-run || fail "batch failed: $(tail -5 "$fx/err")"
+GITHUB_RUN_ID=23 GITHUB_RUN_ATTEMPT=2 ACTIONS_ID_TOKEN_REQUEST_URL=stub ACTIONS_ID_TOKEN_REQUEST_TOKEN=stub run || fail "batch failed: $(tail -5 "$fx/err")"
 tip=$(git --git-dir="$fx/origin.git" rev-parse main)
+for ((t=0; t<100; t++)); do [[ -f $fx/bc/stub-receipt-reported.json ]] && break; sleep 0.05; done
+jq -e '.phase == "received" and .files["proofs/new.lean"] == "received"' "$fx/bc/stub-receipt-received.json" >/dev/null || fail "missing intake receipt"
+jq -e --arg h "$(jq -r .head.sha "$fx/pr.json")" --arg m "$tip" '
+  .phase == "reported" and .head == $h and .merge == $m and
+  .files["proofs/new.lean"] == "merged" and .files["statements/bad.lean"] == "rejected" and
+  (.files | has("README.md") | not)' "$fx/bc/stub-receipt-reported.json" >/dev/null || fail "per-file receipt"
 [[ $(git --git-dir="$fx/origin.git" rev-parse "$tip^1") == "$main0" ]] || fail "first parent is not main"
 [[ $(git --git-dir="$fx/origin.git" rev-parse "$tip^2") == "$head" ]] || fail "second parent is not the head"
 changes=$(git --git-dir="$fx/origin.git" diff --name-only "$main0" "$tip" | sort | tr '\n' ' ')
@@ -119,6 +138,8 @@ changes=$(git --git-dir="$fx/origin.git" diff --name-only "$main0" "$tip" | sort
 [[ $(wc -l < "$fx/credits.log") == 2 ]] && grep -qF "7 proofs/s2.lean https://github.com/o/r/pull/7#proofs/s2.lean $tip" "$fx/credits.log" &&
   ! grep -q "proofs/new.lean" "$fx/credits.log" || fail "credits: $(cat "$fx/credits.log")"
 body=$(jq -r .body "$fx/comment.json")
+grep -qF "https://github.com/o/r/actions/runs/23/attempts/2" <<< "$body" || fail "missing checker run"
+grep -qF "$(jq -r .head.sha "$fx/pr.json")" <<< "$body" || fail "missing checked revision"
 for want in '3 merged in' '`proofs/orphan.lean` | rejected | no statement' '`statements/old.lean` | rejected' \
             '`statements/bad.lean` | rejected | uses sorry' '`README.md` | rejected | not a submission' \
             '`proofs/new.lean` | merged, credit held until' '`proofs/s2.lean` | merged |' 'once the statement is 48 hours old'; do
