@@ -1,15 +1,20 @@
 import OMAStatements.S_mo_30590
 
 /-!
-# Uniform short intervals for the second Hardy–Littlewood conjecture
+# Uniform prime intervals and least failures of the second Hardy–Littlewood conjecture
 
-This file proves the inequality unconditionally when the smaller summand is at most 210. The starting point may be arbitrarily large. We check all residues of the starting
-point against a finite list of small primes. Each base-4096 digit is zero or one,
-so remainder modulo 4095 counts all surviving positions in the certified range.
-The proof is an elementary formal verification of a range covered by earlier
-work on admissible sets, including Gordon and Rodemich, *Dense admissible sets*.
-Segal and Schinzel–Sierpiński studied the original prime-counting inequality.
-The existing project reduction using residues modulo 30 covers short sides up to 68.
+For any two summands at least two, the conjecture holds when the smaller summand
+is at most 520. The other summand has no upper bound. Each admissible residue
+class is sieved at all lengths simultaneously. Multiplication of a base-4096
+digit indicator by its repunit gives cumulative counts, and the high bit of
+each digit tests the corresponding prime-count bound. Both the masks and every
+finite search are checked by the kernel.
+
+A least failing sum would be prime and its excess would be exactly one. Its
+terminal windows strictly dominate the corresponding windows of both summands.
+The two residual hypotheses below concern only the pairs that survive the
+terminal gap restriction. The index theorem gives a second equivalent
+formulation in terms of primes themselves, including an unconditional range.
 -/
 
 /-! Counting primes with one binary place per base-4096 digit.
@@ -82,75 +87,589 @@ theorem bound {x w b k : ℕ} (hw : w<4095) (good : Valid x w b) (h : b%4095≤k
 
 end WindowPacked
 
-
 namespace WindowPacked
 
 private def wheel (w p : ℕ) := (List.range p).map (allowed w p)
 
-private def sieve (k b : ℕ) : List (List ℕ) → Bool
-  | [] => decide (b%4095≤k)
-  | row::rs => decide (b%4095≤k) || row.all (fun v => sieve k (b &&& v) rs)
-
-theorem sieve_sound {x w k : ℕ} (hw : w<4095) (ps : List ℕ)
-    (bounded : ∀ p ∈ ps, 2≤p ∧ p≤x) (b : ℕ) (good : Valid x w b)
-    (ok : sieve k b (ps.map (wheel w))=true) : (x+w).primeCounting≤x.primeCounting+k := by
-  induction ps generalizing b with
-  | nil =>
-    exact bound hw good (by simpa [sieve] using ok)
-  | cons p ps ih =>
-    obtain ⟨hp,hx⟩:=bounded p (by simp)
-    simp only [List.map_cons,sieve,Bool.or_eq_true,decide_eq_true_eq,List.all_eq_true] at ok
-    rcases ok with ok|ok
-    · exact bound hw good ok
-    · have member : allowed w p (x%p) ∈ wheel w p := by
-        apply List.mem_map.mpr
-        exact ⟨x%p,List.mem_range.mpr (Nat.mod_lt _ (by omega)),rfl⟩
-      exact ih (fun q hq => bounded q (by simp [hq])) _ (narrow good hp hx) (ok _ member)
-
 private def initial (w : ℕ) := pack (fun _ => true) w
-
-theorem interval {w k : ℕ} (hw : w<4095) (ps : List ℕ)
-    (ok : sieve k (initial w) (ps.map (wheel w))=true)
-    (x : ℕ) (hx : ∀ p∈ps, 2≤p ∧ p≤x) : (x+w).primeCounting ≤ x.primeCounting+k :=
-  sieve_sound hw ps hx _ ⟨fun _ => true,rfl,fun _ _ _ => rfl⟩ ok
 
 end WindowPacked
 
+namespace WindowPacked
+
+private def tabulate (f : ℕ → Bool) (s : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | k+1 => (if f s then 1 else 0) + 4096*tabulate f (s+1) k
+
+theorem tabulate_eq (f : ℕ → Bool) (s w : ℕ) :
+    tabulate f s w = pack (fun i => f (s+i)) w := by
+  induction w generalizing s with
+  | zero => rfl
+  | succ w ih =>
+    simp only [tabulate,pack,Nat.add_zero,ih]
+    simp only [Nat.add_assoc,Nat.add_comm 1]
+
+private def quickWheel (w p : ℕ) := (List.range p).map
+    (fun r => tabulate (fun i => decide ((r+i+1)%p≠0)) 0 w)
+theorem quickWheel_eq (w p : ℕ) : quickWheel w p = wheel w p := by
+  simp [quickWheel,tabulate_eq,wheel,allowed]
+
+private def allAt (test : ℕ → Bool) (start size : ℕ) : Prop :=
+  ∀ n, start≤n → n<start+size → test n=true
+
+theorem allAt_check {f : ℕ → Bool} {s n : ℕ}
+    (cert : (List.range n).all (fun t => f (s+t))=true) : allAt f s n := by
+  intro t lo hi
+  have key := List.all_eq_true.mp cert (t-s) (List.mem_range.mpr (by omega))
+  simpa [show s+(t-s)=t by omega] using key
+
+theorem allAt_join {f : ℕ → Bool} {s m n : ℕ}
+    (left : allAt f s m) (right : allAt f (s+m) n) : allAt f s (m+n) := by
+  intro t lo hi
+  by_cases h : t<s+m
+  · exact left _ lo h
+  · exact right _ (by omega) (by omega)
+
+end WindowPacked
 
 namespace WindowPacked
 
-/-- The first and last window length in a row have the indicated shared upper bound. -/
-private structure Cover where
-  lo : ℕ
-  hi : ℕ
-  num : ℕ
-  deriving DecidableEq, Repr
+private def ones : ℕ → ℕ
+  | 0 => 0
+  | w+1 => 1+4096*ones w
 
-private def Cover.proved (threshold : ℕ) (e : Cover) : Prop :=
-  e.num ≤ e.lo.primeCounting ∧ ∀ x, threshold ≤ x →
-    (x+e.hi).primeCounting ≤ x.primeCounting + e.num
+theorem ones_extend (w : ℕ) : ones (w+1)=ones w+4096^w := by
+  induction w with
+  | zero => decide
+  | succ w ih =>
+    change 1+4096*ones (w+1)=ones (w+1)+4096^(w+1)
+    rw [ih,pow_succ]
+    have h : 1+4096*ones w = ones w+4096^w := ih
+    nlinarith
 
-theorem join {threshold : ℕ} {e : Cover} {rest : List Cover}
-    (he : Cover.proved threshold e) (hr : ∀ b∈rest,Cover.proved threshold b) :
-    ∀ b∈e::rest,Cover.proved threshold b := by
-  intro b hb
-  rcases List.mem_cons.mp hb with rfl|h
-  · exact he
-  · exact hr b h
+private def digits (f : ℕ → ℕ) : ℕ → ℕ
+  | 0 => 0
+  | w+1 => f 0+4096*digits (fun i => f (i+1)) w
 
-theorem limited {limit threshold : ℕ} {points : List Cover}
-    (covered : ∀ n : Fin (limit+1), 2≤n.val → ∃ e∈points,e.lo≤n.val ∧ n.val≤e.hi)
-    (cert : ∀ b∈points,Cover.proved threshold b)
-    (small : ∀ x y : Fin threshold, 2≤x.val → 2≤y.val →
-      (x.val+y.val).primeCounting ≤ x.val.primeCounting+y.val.primeCounting)
-    {x y : ℕ} (lo : 2≤y) (hy : y≤x) (hi : y≤limit) :
-    (x+y).primeCounting ≤ x.primeCounting+y.primeCounting := by
-  by_cases hx : x<threshold
-  · exact small ⟨x,hx⟩ ⟨y,hy.trans_lt hx⟩ (lo.trans hy) lo
-  obtain ⟨e,mem,lower,upper⟩ := covered ⟨y,by omega⟩ lo
-  obtain ⟨count,bound⟩ := cert e mem
-  exact (Nat.monotone_primeCounting (Nat.add_le_add_left upper x)).trans <|
-    (bound x (by omega)).trans <| Nat.add_le_add_left (count.trans <| Nat.monotone_primeCounting lower) _
+theorem digits_small {w : ℕ} (f : ℕ → ℕ) (h : ∀ i, i<w → f i<4096) :
+    digits f w<4096^w := by
+  induction w generalizing f with
+  | zero => simp [digits]
+  | succ w ih =>
+    have lo := h 0 (by omega)
+    have hi := ih (fun i => f (i+1)) (fun i le => h _ (by omega))
+    rw [digits,pow_succ]
+    omega
+
+theorem digits_add (f g : ℕ → ℕ) (w : ℕ) :
+    digits f w+digits g w=digits (fun i => f i+g i) w := by
+  induction w generalizing f g with
+  | zero => rfl
+  | succ w ih =>
+    simp only [digits]
+    have h := ih (fun i => f (i+1)) (fun i => g (i+1))
+    omega
+
+private def prefixes (f : ℕ → Bool) (s : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | w+1 =>
+    let v := s+(if f 0 then 1 else 0)
+    v+4096*prefixes (fun i => f (i+1)) v w
+
+theorem convolution (f : ℕ → Bool) (s w : ℕ) :
+    ∃ high : ℕ, (pack f w+s)*ones w=prefixes f s w + 4096^w*high := by
+  induction w generalizing s f with
+  | zero => exact ⟨0,by simp [pack,ones,prefixes]⟩
+  | succ w ih =>
+    let a : ℕ := if f 0 then 1 else 0
+    let t := pack (fun i => f (i+1)) w
+    obtain ⟨high,h⟩:=ih (fun i => f (i+1)) (s+a)
+    refine ⟨high+t,?_⟩
+    change (a+4096*t+s)*ones (w+1)=s+a+4096*prefixes (fun i => f (i+1)) (s+a) w+4096^(w+1)*(high+t)
+    change (t+(s+a))*ones w = _ at h
+    calc
+      _ = (s+a)*(1+4096*ones w)+4096*t*(ones w+4096^w) := by
+        conv_lhs => rw [show a+4096*t+s=(s+a)+4096*t by omega, Nat.add_mul]
+        rw [← ones_extend]
+        rfl
+      _ = (s+a)+4096*((t+(s+a))*ones w)+4096*t*4096^w := by ring
+      _ = _ := by rw [h,pow_succ]; ring
+
+theorem prefixes_eq (f : ℕ → Bool) (s w : ℕ) : prefixes f s w =
+    digits (fun i => s+Nat.count (fun j => f j=true) (i+1)) w := by
+  induction w generalizing s f with
+  | zero => rfl
+  | succ w ih =>
+    rw [prefixes,digits,ih]
+    have eq (i : ℕ) : s+(if f 0 then 1 else 0) +
+        Nat.count (fun j => f (j+1)=true) (i+1) = s+Nat.count (fun j => f j=true) (i+1+1) := by
+      rw [Nat.count_succ' (p:=fun j => f j=true) (i+1)]
+      omega
+    rw [show Nat.count (fun j => f j=true) (0+1) = (if f 0 then 1 else 0) by simp [Nat.count_succ]]
+    rw [show (fun i => s+(if f 0 then 1 else 0)+Nat.count (fun j => f (j+1)=true) (i+1)) =
+        (fun i => s+Nat.count (fun j => f j=true) (i+1+1)) from funext eq]
+
+end WindowPacked
+
+namespace WindowPacked
+
+theorem topbit {z : ℕ} (h : z<4096) (clear : z &&& 2048=0) : z<2048 := by
+  have zero := Nat.and_two_pow z 11
+  have lookup := Nat.testBit_add z 0 11
+  change z.testBit 11 = (z/2048).testBit 0 at lookup
+  rw [Nat.testBit_zero] at lookup
+  by_contra! ge
+  have one : z/2048=1 := by omega
+  rw [one] at lookup
+  have tr : z.testBit 11=true := lookup
+  rw [tr] at zero
+  change z &&& 2048=2048 at zero
+  omega
+
+theorem flags_sound (f : ℕ → ℕ) {w : ℕ} (small : ∀ i, i<w → f i<4096)
+    (clear : digits f w &&& (2048*ones w)=0) : ∀ i, i<w → f i<2048 := by
+  induction w generalizing f with
+  | zero => omega
+  | succ w ih =>
+    have d := Nat.and_div_two_pow (a:=digits f (w+1)) (b:=2048*ones (w+1)) (n:=12)
+    have e := Nat.and_mod_two_pow (a:=digits f (w+1)) (b:=2048*ones (w+1)) (n:=12)
+    rw [clear] at d e
+    let tails := fun i => f (i+1)
+    have head := small 0 (by omega)
+    have B : 2048*ones (w+1)=2048+4096*(2048*ones w) := by rw [ones]; ring
+    change 0 / 4096 = ((f 0+4096*digits tails w)/4096) &&& ((2048*ones (w+1))/4096) at d
+    change 0 % 4096 = ((f 0+4096*digits tails w)%4096) &&& ((2048*ones (w+1))%4096) at e
+    rw [B] at d e
+    simp [Nat.add_mul_div_left,Nat.div_eq_of_lt head,Nat.mod_eq_of_lt head] at d e
+    intro i hi
+    cases i with
+    | zero => exact topbit head e.symm
+    | succ j => exact ih tails (fun i le => small _ (by omega)) d.symm j (by omega)
+
+private def cutoffs (bound : ℕ → ℕ) (w : ℕ) := digits (fun i => 2047-bound (i+1)) w
+
+private def testPrefixes (bound : ℕ → ℕ) (w bits : ℕ) : Bool :=
+  decide (((bits*ones w % 4096^w + cutoffs bound w) &&& (2048*ones w))=0)
+
+theorem all_prefix_counts (bound : ℕ → ℕ) (f : ℕ → Bool) {w : ℕ} (hw : w<2048)
+    (bh : ∀ i, i<w → bound (i+1)<2048) (ok : testPrefixes bound w (pack f w)=true) :
+    ∀ i, i<w → Nat.count (fun j => f j=true) (i+1) ≤ bound (i+1) := by
+  let counts := fun i => Nat.count (fun j => f j=true) (i+1)
+  have ct (i : ℕ) (hi : i<w) : counts i<2048 := by
+    have h := Nat.count_le (fun j => f j=true) (n:=i+1)
+    dsimp [counts]
+    omega
+  obtain ⟨high,h⟩:=convolution f 0 w
+  simp only [Nat.add_zero,prefixes_eq,Nat.zero_add] at h
+  have lo := digits_small counts (fun i hi => (ct i hi).trans (by decide : 2048<4096))
+  change pack f w * ones w=digits counts w+4096^w*high at h
+  have rem : pack f w*ones w % 4096^w=digits counts w := by rw [h,Nat.add_mul_mod_self_left,Nat.mod_eq_of_lt lo]
+  unfold testPrefixes at ok
+  rw [decide_eq_true_eq,rem,cutoffs,digits_add] at ok
+  have flags := flags_sound _ (fun i hi => show counts i+(2047-bound (i+1))<4096 by have := ct i hi; omega) ok
+  intro i hi
+  have := flags i hi
+  have := bh i hi
+  change counts i≤_
+  omega
+
+end WindowPacked
+
+namespace WindowPacked
+
+/-- Update the prime count once per position while constructing all thresholds. -/
+private def cutoffFrom (start count : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | w+1 =>
+    let next := count + if (start+1).Prime then 1 else 0
+    (2047-max 1 next) + 4096*cutoffFrom (start+1) next w
+
+theorem count_next (n : ℕ) :
+    (n+1).primeCounting = n.primeCounting + if (n+1).Prime then 1 else 0 := by
+  exact Nat.count_succ (p:=Nat.Prime) (n+1)
+
+theorem cutoff_from_eq (start w : ℕ) : cutoffFrom start start.primeCounting w =
+    digits (fun i => 2047-max 1 (start+i+1).primeCounting) w := by
+  induction w generalizing start with
+  | zero => rfl
+  | succ w ih =>
+    rw [cutoffFrom,←count_next,digits,ih]
+    simp only [Nat.add_zero]
+    congr 2
+    apply congrArg (fun n : ℕ → ℕ => digits n w)
+    funext i
+    rw [show start+1+i=start+(i+1) by omega]
+
+theorem cutoff_zero_eq (w : ℕ) :
+    cutoffFrom 0 0 w = cutoffs (fun n => max 1 n.primeCounting) w := by
+  have base : Nat.primeCounting 0=0 := by decide
+  simpa only [base,Nat.zero_add,cutoffs] using cutoff_from_eq 0 w
+
+end WindowPacked
+
+namespace WindowPacked
+
+private def advance (s c : ℕ) : ℕ → ℕ
+  | 0 => c
+  | w+1 => advance (s+1) (c+if (s+1).Prime then 1 else 0) w
+
+theorem advance_append (s c m n : ℕ) :
+    advance s c (m+n)=advance (s+m) (advance s c m) n := by
+  induction m generalizing s c with
+  | zero => simp [advance]
+  | succ m ih =>
+    rw [show m+1+n=(m+n)+1 by omega,advance,ih]
+    rw [show s+1+m=s+(m+1) by omega]
+    rfl
+
+theorem cutoff_append_any (s c m n : ℕ) :
+    cutoffFrom s c (m+n)=cutoffFrom s c m+4096^m*cutoffFrom (s+m) (advance s c m) n := by
+  induction m generalizing s c with
+  | zero => simp [cutoffFrom,advance]
+  | succ m ih =>
+    rw [show m+1+n=(m+n)+1 by omega,cutoffFrom,ih,cutoffFrom,advance,pow_succ]
+    rw [show s+1+m=s+(m+1) by omega]
+    ring
+
+theorem combine_forward {s c m n d e u v z : ℕ}
+    (left : advance s c m=d ∧ cutoffFrom s c m=u)
+    (right : advance (s+m) d n=e ∧ cutoffFrom (s+m) d n=v)
+    (valuation : u+4096^m*v=z) :
+    advance s c (m+n)=e ∧ cutoffFrom s c (m+n)=z := by
+  rw [advance_append,cutoff_append_any,left.1,left.2,right.1,right.2,valuation]
+  exact ⟨rfl,rfl⟩
+
+end WindowPacked
+
+namespace WindowPacked
+
+private def searchMasks (check : ℕ → Bool) (bits : ℕ) : List (List ℕ) → Bool
+  | [] => check bits
+  | row::rows => check bits || row.all (fun b => searchMasks check (bits &&& b) rows)
+
+theorem search_masks_sound {x w : ℕ} (ps : List ℕ)
+    (bounded : ∀ p ∈ ps, 2≤p ∧ p≤x) (bits : ℕ) (good : Valid x w bits)
+    (check : ℕ → Bool) (goal : Prop)
+    (use : ∀ b, Valid x w b → check b=true → goal)
+    (cert : searchMasks check bits (ps.map (wheel w))=true) : goal := by
+  induction ps generalizing bits with
+  | nil => exact use _ good cert
+  | cons p ps ih =>
+    obtain ⟨hp,hx⟩:=bounded p (by simp)
+    simp only [List.map_cons,searchMasks,Bool.or_eq_true,List.all_eq_true] at cert
+    rcases cert with cert|cert
+    · exact use _ good cert
+    · have member : allowed w p (x%p) ∈ wheel w p := by
+        exact List.mem_map.mpr ⟨x%p,List.mem_range.mpr (Nat.mod_lt _ (by omega)),rfl⟩
+      exact ih (fun q hq => bounded q (by simp [hq])) _ (narrow good hp hx) (cert _ member)
+
+private def primeCap (n : ℕ) := max 1 n.primeCounting
+
+theorem covers_all {w x bits : ℕ} (hw : w<2048) (v : Valid x w bits)
+    (cert : testPrefixes primeCap w bits=true) {y : ℕ} (hy : 2≤y) (short : y≤w) :
+    (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
+  obtain ⟨f,rfl,good⟩:=v
+  have cap (i : ℕ) (hi : i<w) : primeCap (i+1)<2048 := by
+    have h : (i+1).primeCounting ≤ i+1 := by
+      change Nat.count Nat.Prime (i+1+1) ≤ i+1
+      rw [Nat.count_succ' (p:=Nat.Prime) (i+1)]
+      simpa only [Nat.not_prime_zero,if_false,Nat.add_zero] using (Nat.count_le (fun j => (j+1).Prime) (n:=i+1))
+    unfold primeCap
+    omega
+  have counts := all_prefix_counts primeCap f hw cap cert (y-1) (by omega)
+  rw [show y-1+1=y by omega] at counts
+  have positive := Nat.monotone_primeCounting hy
+  have two : Nat.primeCounting 2=1 := by decide
+  rw [two] at positive
+  rw [primeCap,Nat.max_eq_right positive] at counts
+  have c := (Nat.count_mono_left (p:=fun i => (x+i+1).Prime) (q:=fun i => f i=true)
+    (fun i hi prime => good i (by omega) prime)).trans counts
+  change Nat.count Nat.Prime (x+y+1) ≤ Nat.count Nat.Prime (x+1)+y.primeCounting
+  rw [show x+y+1=x+1+y by omega,Nat.count_add]
+  exact Nat.add_le_add_left (by simpa only [Nat.add_right_comm] using c) _
+
+end WindowPacked
+
+namespace WindowPacked
+
+theorem lookup_allowed (w r p : ℕ) (positive : 0<p) :
+    (quickWheel w p)[r%p]! = allowed w p (r%p) := by
+  rw [quickWheel_eq,wheel]
+  have mem : r%p<((List.range p).map (allowed w p)).length := by
+    simpa using Nat.mod_lt r positive
+  rw [getElem!_pos ((List.range p).map (allowed w p)) (r%p) mem,List.getElem_map,List.getElem_range]
+
+theorem allowed_valid {w x p : ℕ} (hp : 2≤p) (hx : p≤x) :
+    Valid x w (allowed w p (x%p)) := by
+  have init : Valid x w (initial w) := ⟨fun _ => true,rfl,fun _ _ _ => rfl⟩
+  have v := narrow init hp hx
+  simpa only [initial,allowed,pack_and,Bool.true_and] using v
+
+end WindowPacked
+
+namespace WindowPacked
+
+/-- In a least failure, any two backward windows fit in a window of
+their combined length at the sum with at least one additional prime. -/
+theorem least_failure_joint {W : ℕ} (hw : 3≤W)
+    (short : ∀ x y : ℕ, 2≤x → 2≤y → min x y≤W →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting)
+    (failure : ∃ x y : ℕ, 2≤x ∧ 2≤y ∧ x.primeCounting+y.primeCounting<(x+y).primeCounting) :
+    ∃ x y : ℕ, W<x ∧ W<y ∧ (x+y).Prime ∧
+      (x+y).primeCounting=x.primeCounting+y.primeCounting+1 ∧
+      (∀ i j : ℕ, 0 < i+j → i+2 ≤ x → j+2 ≤ y →
+        (x.primeCounting-(x-i).primeCounting)+(y.primeCounting-(y-j).primeCounting)+1
+          ≤ (x+y).primeCounting-(x+y-(i+j)).primeCounting) := by
+  classical
+  let bad := fun s : ℕ => ∃ x y : ℕ, x+y=s ∧ 2≤x ∧ 2≤y ∧
+    x.primeCounting+y.primeCounting<s.primeCounting
+  have existsBad : ∃ s, bad s := by
+    obtain ⟨x,y,hx,hy,gt⟩:=failure
+    exact ⟨x+y,x,y,rfl,hx,hy,gt⟩
+  let s := Nat.find existsBad
+  obtain ⟨x,y,eq,hx,hy,gt⟩ := Nat.find_spec existsBad
+  have best {a b : ℕ} (ha : 2≤a) (hb : 2≤b) (lt : a+b<x+y) :
+      (a+b).primeCounting≤a.primeCounting+b.primeCounting := by
+    by_contra! no
+    exact Nat.find_min existsBad (by simpa only [←eq] using lt) ⟨a,b,rfl,ha,hb,no⟩
+  rw [←eq] at gt
+  have large : W < min x y := by
+    by_contra! no
+    exact (Nat.not_le_of_gt gt) (short _ _ hx hy no)
+  have xx : W<x := large.trans_le (min_le_left _ _)
+  have yy : W<y := large.trans_le (min_le_right _ _)
+  have plusOne : ∀ n : ℕ, (n+1).primeCounting=n.primeCounting + if (n+1).Prime then 1 else 0 :=
+    fun n => Nat.count_succ (p:=Nat.Prime) (n+1)
+  have prev := best (a:=x-1) (b:=y) (by omega) hy (by omega)
+  rw [show x-1+y=x+y-1 by omega] at prev
+  have mono := Nat.monotone_primeCounting (Nat.sub_le x 1)
+  have step := plusOne (x+y-1)
+  rw [show x+y-1+1=x+y by omega] at step
+  have prime : (x+y).Prime := by
+    by_contra no
+    rw [if_neg no] at step
+    omega
+  rw [if_pos prime] at step
+  refine ⟨x,y,xx,yy,prime,by omega,?_⟩
+  intro i j pos roomX roomY
+  have lower := best (a:=x-i) (b:=y-j) (by omega) (by omega) (by omega)
+  rw [show x-i+(y-j)=x+y-(i+j) by omega] at lower
+  have mx := Nat.monotone_primeCounting (Nat.sub_le x i)
+  have my := Nat.monotone_primeCounting (Nat.sub_le y j)
+  omega
+
+/-- At a least violating sum the final primes in each summand are
+strictly sparser, prefix by prefix, than those ending at their sum. -/
+theorem least_failure {W : ℕ} (hw : 3≤W)
+    (short : ∀ x y : ℕ, 2≤x → 2≤y → min x y≤W →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting)
+    (failure : ∃ x y : ℕ, 2≤x ∧ 2≤y ∧ x.primeCounting+y.primeCounting<(x+y).primeCounting) :
+    ∃ x y : ℕ, W<x ∧ W<y ∧ (x+y).Prime ∧
+      (x+y).primeCounting=x.primeCounting+y.primeCounting+1 ∧
+      (∀ k : ℕ, 1≤k → k+2≤x →
+        x.primeCounting+(x+y-k).primeCounting < (x-k).primeCounting+(x+y).primeCounting) ∧
+      (∀ k : ℕ, 1≤k → k+2≤y →
+        y.primeCounting+(x+y-k).primeCounting < (y-k).primeCounting+(x+y).primeCounting) := by
+  obtain ⟨x,y,xx,yy,prime,excess,pair⟩ := least_failure_joint hw short failure
+  refine ⟨x,y,xx,yy,prime,excess,?_,?_⟩
+  · intro k hk room
+    have h := pair k 0 (by omega) room (by omega)
+    simp only [Nat.add_zero,Nat.sub_zero,Nat.sub_self] at h
+    have mx := Nat.monotone_primeCounting (Nat.sub_le x k)
+    have ms := Nat.monotone_primeCounting (Nat.sub_le (x+y) k)
+    omega
+  · intro k hk room
+    have h := pair 0 k (by omega) (by omega) room
+    simp only [Nat.zero_add,Nat.sub_zero,Nat.sub_self] at h
+    have my := Nat.monotone_primeCounting (Nat.sub_le y k)
+    have ms := Nat.monotone_primeCounting (Nat.sub_le (x+y) k)
+    omega
+
+end WindowPacked
+
+namespace WindowPacked
+
+/-- If the final d positions of a least violating sum contain just its prime
+endpoint, then the final d positions before either summand contain no primes. -/
+theorem terminal_gap {x p d : ℕ} (hx : 3≤x) (hd : 0<d)
+    (gap : p.primeCounting=(p-d).primeCounting+1)
+    (dom : ∀ k : ℕ, 1≤k → k+2≤x →
+      x.primeCounting+(p-k).primeCounting < (x-k).primeCounting+p.primeCounting) :
+    d+2≤x ∧ x.primeCounting=(x-d).primeCounting := by
+  have room : d+2≤x := by
+    by_contra! small
+    have lower := dom (x-2) (by omega) (by omega)
+    rw [show x-(x-2)=2 by omega] at lower
+    have m := Nat.monotone_primeCounting (show p-d≤p-(x-2) by omega)
+    have at3 := Nat.monotone_primeCounting hx
+    have p3 : Nat.primeCounting 3=2 := by decide
+    have p2 : Nat.primeCounting 2=1 := by decide
+    rw [p3] at at3
+    rw [p2] at lower
+    omega
+  have lower := dom d hd room
+  have monotone := Nat.monotone_primeCounting (Nat.sub_le x d)
+  exact ⟨room,by omega⟩
+
+/-- Turn a certified empty interval of the prime counter into pointwise compositeness. -/
+theorem no_primes_in_gap {a b : ℕ} (flat : b.primeCounting=a.primeCounting) :
+    ∀ t : ℕ, a<t → t≤b → ¬t.Prime := by
+  intro t lo hi prime
+  have left := Nat.monotone_primeCounting (show a≤t-1 by omega)
+  have right := Nat.monotone_primeCounting hi
+  have up := Nat.count_succ (p:=Nat.Prime) t
+  change t.primeCounting=Nat.primeCounting' t + if t.Prime then 1 else 0 at up
+  rw [if_pos prime,←Nat.primeCounting_sub_one] at up
+  omega
+
+end WindowPacked
+
+namespace WindowPacked
+
+theorem count_le_iff_endpoint (u j : ℕ) :
+    u.primeCounting ≤ j ↔ u+1 ≤ Nat.nth Nat.Prime j :=
+  Nat.count_le_iff_le_nth Nat.infinite_setOfPred_prime
+
+theorem last_of_class (j : ℕ) :
+    (Nat.nth Nat.Prime j-1).primeCounting=j :=
+  (Nat.primeCounting_sub_one _).trans (Nat.primeCounting'_nth_eq _)
+
+/-- The interval inequality is equivalent to a superadditivity estimate
+on primes indexed from zero. The index zero has to be excluded. -/
+theorem indexed_iff :
+    (∀ x y : ℕ, 2 ≤ x → 2 ≤ y → (x+y).primeCounting ≤ x.primeCounting+y.primeCounting) ↔
+    (∀ i j : ℕ, 1 ≤ i → 1 ≤ j →
+      Nat.nth Nat.Prime i+Nat.nth Nat.Prime j ≤ Nat.nth Nat.Prime (i+j)+1) := by
+  constructor
+  · intro h i j hi hj
+    have pi := Nat.add_two_le_nth_prime i
+    have pj := Nat.add_two_le_nth_prime j
+    have cmp := h (Nat.nth Nat.Prime i-1) (Nat.nth Nat.Prime j-1) (by omega) (by omega)
+    rw [last_of_class,last_of_class,count_le_iff_endpoint] at cmp
+    omega
+  · intro h x y hx hy
+    have base : Nat.primeCounting 2=1 := by decide
+    have ix := Nat.monotone_primeCounting hx
+    have iy := Nat.monotone_primeCounting hy
+    rw [base] at ix iy
+    have bound := h _ _ ix iy
+    have a := (count_le_iff_endpoint x x.primeCounting).mp (le_refl _)
+    have b := (count_le_iff_endpoint y y.primeCounting).mp (le_refl _)
+    rw [count_le_iff_endpoint]
+    omega
+
+theorem indexed_short {W : ℕ}
+    (short : ∀ x y : ℕ, 2 ≤ x → 2 ≤ y → min x y ≤ W →
+      (x+y).primeCounting ≤ x.primeCounting+y.primeCounting)
+    (i j : ℕ) (hi : 1 ≤ i) (hj : 1 ≤ j) (last : Nat.nth Nat.Prime j ≤ W+1) :
+    Nat.nth Nat.Prime i + Nat.nth Nat.Prime j  ≤  Nat.nth Nat.Prime (i+j)+1 := by
+  have pi := Nat.add_two_le_nth_prime i
+  have pj := Nat.add_two_le_nth_prime j
+  have small : Nat.nth Nat.Prime j-1 ≤ W := by omega
+  have cmp := short (Nat.nth Nat.Prime i-1) (Nat.nth Nat.Prime j-1) (by omega) (by omega)
+    ((min_le_right _ _).trans small)
+  rw [last_of_class,last_of_class,count_le_iff_endpoint] at cmp
+  omega
+
+end WindowPacked
+
+namespace WindowPacked
+
+theorem assemble_short {W P : ℕ}
+    (large : ∀ x y : ℕ, P≤x → 2≤y → y≤W →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting)
+    (small : ∀ x y : Fin P, 2≤x.val → 2≤y.val →
+      (x.val+y.val).primeCounting≤x.val.primeCounting+y.val.primeCounting) :
+    ∀ x y : ℕ, 2≤x → 2≤y → min x y≤W →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
+  have side {x y : ℕ} (hx : 2≤x) (hy : 2≤y) (le : y≤x) (w : y≤W) :
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
+    by_cases h : P≤x
+    · exact large _ _ h hy w
+    · exact small ⟨x,by omega⟩ ⟨y,by omega⟩ hx hy
+  intro x y hx hy sh
+  rcases le_total y x with h|h
+  · exact side hx hy h (by simpa only [Nat.min_eq_right h] using sh)
+  · simpa only [Nat.add_comm] using side hy hx h (by simpa only [Nat.min_eq_left h] using sh)
+
+end WindowPacked
+
+namespace WindowPacked
+
+private def endGaps (x y : ℕ) : Prop := ∀ d : ℕ, 0<d →
+    (x+y).primeCounting=(x+y-d).primeCounting+1 →
+    d+2≤x ∧ x.primeCounting=(x-d).primeCounting ∧
+    d+2≤y ∧ y.primeCounting=(y-d).primeCounting
+
+theorem endGaps_comm {x y : ℕ} (g : endGaps x y) : endGaps y x := by
+  intro d hd tail
+  rw [Nat.add_comm y x] at tail
+  obtain ⟨dx,cx,dy,cy⟩:=g d hd tail
+  exact ⟨dy,cy,dx,cx⟩
+
+theorem reduce_to_gaps {W : ℕ} (hw : 3≤W)
+    (short : ∀ x y : ℕ, 2≤x → 2≤y → min x y≤W →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting)
+    (close : ∀ x y : ℕ, W<y → y≤x → x≤2*y → (x+y).Prime → endGaps x y →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting)
+    (distant : ∀ x y : ℕ, W<y → 2*y<x → (x+y).Prime → endGaps x y →
+      (x+y).primeCounting≤x.primeCounting+y.primeCounting) :
+    ∀ x y : ℕ, 2≤x → 2≤y → (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
+  classical
+  by_contra! fail
+  obtain ⟨x,y,hx,hy,prime,excess,sufx,sufy⟩ := least_failure hw short fail
+  have gap : endGaps x y := by
+    intro d hd tail
+    have px := terminal_gap (by omega : 3≤x) hd tail sufx
+    have py := terminal_gap (by omega : 3≤y) hd tail sufy
+    exact ⟨px.1,px.2,py.1,py.2⟩
+  have sorted (a b : ℕ) (hb : W<b) (order : b≤a) (pr : (a+b).Prime) (g : endGaps a b) :
+      (a+b).primeCounting≤a.primeCounting+b.primeCounting := by
+    by_cases near : a≤2*b
+    · exact close a b hb order near pr g
+    · exact distant a b hb (by omega) pr g
+  rcases le_total y x with h|h
+  · have := sorted x y hy h prime gap
+    omega
+  · have b := sorted y x hx h (by simpa only [Nat.add_comm y x] using prime) (endGaps_comm gap)
+    rw [Nat.add_comm y x] at b
+    omega
+
+end WindowPacked
+
+namespace WindowPacked
+
+/-- For a prime sum bigger than three, just its endpoint is prime in the last
+two positions. Both summands of a least counterexample end in two composites. -/
+theorem four_composites {x y : ℕ} (large : 4<x+y) (prime : (x+y).Prime)
+    (gaps : endGaps x y) :
+    ¬ x.Prime ∧ ¬ (x-1).Prime ∧ ¬ y.Prime ∧ ¬ (y-1).Prime := by
+  let p := x+y
+  have hp : p.Prime := prime
+  have even := hp.even_sub_one (by dsimp [p]; omega)
+  have prev : ¬ (p-1).Prime := by
+    intro pr
+    have two := pr.even_iff.mp even
+    dsimp [p] at two
+    omega
+  have inc (n : ℕ) : (n+1).primeCounting=n.primeCounting+if (n+1).Prime then 1 else 0 :=
+    Nat.count_succ (p:=Nat.Prime) (n+1)
+  have step1 := inc (p-1)
+  have step2 := inc (p-2)
+  have h1 : p-1+1=p := by dsimp [p]; omega
+  have h2 : p-2+1=p-1 := by dsimp [p]; omega
+  rw [h1,if_pos hp] at step1
+  rw [h2,if_neg prev] at step2
+  have tail : p.primeCounting=(p-2).primeCounting+1 := by omega
+  obtain ⟨dx,cx,dy,cy⟩ := gaps 2 (by decide) tail
+  exact ⟨no_primes_in_gap cx x (by omega) (le_refl _),
+    no_primes_in_gap cx (x-1) (by omega) (by omega),
+    no_primes_in_gap cy y (by omega) (le_refl _),
+    no_primes_in_gap cy (y-1) (by omega) (by omega)⟩
+
+end WindowPacked
+
+namespace WindowPacked
 
 theorem block_bound (B : ℕ)
     (uniform : ∀ x, 2≤x → (x+B).primeCounting≤x.primeCounting+B.primeCounting)
@@ -163,642 +682,7 @@ theorem block_bound (B : ℕ)
     have inc := uniform (x+q*B) (by omega)
     omega
 
-end WindowPacked
-
-namespace WindowPacked
-
-private def ps2 : List ℕ := [2]
-set_option maxRecDepth 16000 in
-private theorem run2 : sieve 1 (initial 2) (ps2.map (wheel 2))=true := by decide +kernel
-private theorem part2 : Cover.proved 13 ⟨2,2,1⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps2 run2
-    intro p hp
-    simp only [ps2,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps4 : List ℕ := [2]
-set_option maxRecDepth 16000 in
-private theorem run4 : sieve 2 (initial 4) (ps4.map (wheel 4))=true := by decide +kernel
-private theorem part4 : Cover.proved 13 ⟨3,4,2⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps4 run4
-    intro p hp
-    simp only [ps4,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps6 : List ℕ := [2]
-set_option maxRecDepth 16000 in
-private theorem run6 : sieve 3 (initial 6) (ps6.map (wheel 6))=true := by decide +kernel
-private theorem part6 : Cover.proved 13 ⟨5,6,3⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps6 run6
-    intro p hp
-    simp only [ps6,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps10 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run10 : sieve 4 (initial 10) (ps10.map (wheel 10))=true := by decide +kernel
-private theorem part10 : Cover.proved 13 ⟨7,10,4⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps10 run10
-    intro p hp
-    simp only [ps10,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps12 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run12 : sieve 5 (initial 12) (ps12.map (wheel 12))=true := by decide +kernel
-private theorem part12 : Cover.proved 13 ⟨11,12,5⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps12 run12
-    intro p hp
-    simp only [ps12,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps16 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run16 : sieve 6 (initial 16) (ps16.map (wheel 16))=true := by decide +kernel
-private theorem part16 : Cover.proved 13 ⟨13,16,6⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps16 run16
-    intro p hp
-    simp only [ps16,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps18 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run18 : sieve 7 (initial 18) (ps18.map (wheel 18))=true := by decide +kernel
-private theorem part18 : Cover.proved 13 ⟨17,18,7⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps18 run18
-    intro p hp
-    simp only [ps18,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps22 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run22 : sieve 8 (initial 22) (ps22.map (wheel 22))=true := by decide +kernel
-private theorem part22 : Cover.proved 13 ⟨19,22,8⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps22 run22
-    intro p hp
-    simp only [ps22,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps28 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run28 : sieve 9 (initial 28) (ps28.map (wheel 28))=true := by decide +kernel
-private theorem part28 : Cover.proved 13 ⟨23,28,9⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps28 run28
-    intro p hp
-    simp only [ps28,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps30 : List ℕ := [2,3]
-set_option maxRecDepth 16000 in
-private theorem run30 : sieve 10 (initial 30) (ps30.map (wheel 30))=true := by decide +kernel
-private theorem part30 : Cover.proved 13 ⟨29,30,10⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps30 run30
-    intro p hp
-    simp only [ps30,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps36 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run36 : sieve 11 (initial 36) (ps36.map (wheel 36))=true := by decide +kernel
-private theorem part36 : Cover.proved 13 ⟨31,36,11⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps36 run36
-    intro p hp
-    simp only [ps36,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps40 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run40 : sieve 12 (initial 40) (ps40.map (wheel 40))=true := by decide +kernel
-private theorem part40 : Cover.proved 13 ⟨37,40,12⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps40 run40
-    intro p hp
-    simp only [ps40,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps42 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run42 : sieve 13 (initial 42) (ps42.map (wheel 42))=true := by decide +kernel
-private theorem part42 : Cover.proved 13 ⟨41,42,13⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps42 run42
-    intro p hp
-    simp only [ps42,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps46 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run46 : sieve 14 (initial 46) (ps46.map (wheel 46))=true := by decide +kernel
-private theorem part46 : Cover.proved 13 ⟨43,46,14⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps46 run46
-    intro p hp
-    simp only [ps46,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps52 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run52 : sieve 15 (initial 52) (ps52.map (wheel 52))=true := by decide +kernel
-private theorem part52 : Cover.proved 13 ⟨47,52,15⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps52 run52
-    intro p hp
-    simp only [ps52,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps58 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run58 : sieve 16 (initial 58) (ps58.map (wheel 58))=true := by decide +kernel
-private theorem part58 : Cover.proved 13 ⟨53,58,16⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps58 run58
-    intro p hp
-    simp only [ps58,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps60 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run60 : sieve 17 (initial 60) (ps60.map (wheel 60))=true := by decide +kernel
-private theorem part60 : Cover.proved 13 ⟨59,60,17⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps60 run60
-    intro p hp
-    simp only [ps60,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps66 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run66 : sieve 18 (initial 66) (ps66.map (wheel 66))=true := by decide +kernel
-private theorem part66 : Cover.proved 13 ⟨61,66,18⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps66 run66
-    intro p hp
-    simp only [ps66,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps70 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run70 : sieve 19 (initial 70) (ps70.map (wheel 70))=true := by decide +kernel
-private theorem part70 : Cover.proved 13 ⟨67,70,19⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps70 run70
-    intro p hp
-    simp only [ps70,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps72 : List ℕ := [2,3,5]
-set_option maxRecDepth 16000 in
-private theorem run72 : sieve 20 (initial 72) (ps72.map (wheel 72))=true := by decide +kernel
-private theorem part72 : Cover.proved 13 ⟨71,72,20⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps72 run72
-    intro p hp
-    simp only [ps72,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps78 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run78 : sieve 21 (initial 78) (ps78.map (wheel 78))=true := by decide +kernel
-private theorem part78 : Cover.proved 13 ⟨73,78,21⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps78 run78
-    intro p hp
-    simp only [ps78,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps82 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run82 : sieve 22 (initial 82) (ps82.map (wheel 82))=true := by decide +kernel
-private theorem part82 : Cover.proved 13 ⟨79,82,22⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps82 run82
-    intro p hp
-    simp only [ps82,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps88 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run88 : sieve 23 (initial 88) (ps88.map (wheel 88))=true := by decide +kernel
-private theorem part88 : Cover.proved 13 ⟨83,88,23⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps88 run88
-    intro p hp
-    simp only [ps88,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps96 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run96 : sieve 24 (initial 96) (ps96.map (wheel 96))=true := by decide +kernel
-private theorem part96 : Cover.proved 13 ⟨89,96,24⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps96 run96
-    intro p hp
-    simp only [ps96,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps100 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run100 : sieve 25 (initial 100) (ps100.map (wheel 100))=true := by decide +kernel
-private theorem part100 : Cover.proved 13 ⟨97,100,25⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps100 run100
-    intro p hp
-    simp only [ps100,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps102 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run102 : sieve 26 (initial 102) (ps102.map (wheel 102))=true := by decide +kernel
-private theorem part102 : Cover.proved 13 ⟨101,102,26⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps102 run102
-    intro p hp
-    simp only [ps102,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps106 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run106 : sieve 27 (initial 106) (ps106.map (wheel 106))=true := by decide +kernel
-private theorem part106 : Cover.proved 13 ⟨103,106,27⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps106 run106
-    intro p hp
-    simp only [ps106,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps108 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run108 : sieve 28 (initial 108) (ps108.map (wheel 108))=true := by decide +kernel
-private theorem part108 : Cover.proved 13 ⟨107,108,28⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps108 run108
-    intro p hp
-    simp only [ps108,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps112 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run112 : sieve 29 (initial 112) (ps112.map (wheel 112))=true := by decide +kernel
-private theorem part112 : Cover.proved 13 ⟨109,112,29⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps112 run112
-    intro p hp
-    simp only [ps112,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps126 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run126 : sieve 30 (initial 126) (ps126.map (wheel 126))=true := by decide +kernel
-private theorem part126 : Cover.proved 13 ⟨113,126,30⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps126 run126
-    intro p hp
-    simp only [ps126,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps130 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run130 : sieve 31 (initial 130) (ps130.map (wheel 130))=true := by decide +kernel
-private theorem part130 : Cover.proved 13 ⟨127,130,31⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps130 run130
-    intro p hp
-    simp only [ps130,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps136 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run136 : sieve 32 (initial 136) (ps136.map (wheel 136))=true := by decide +kernel
-private theorem part136 : Cover.proved 13 ⟨131,136,32⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps136 run136
-    intro p hp
-    simp only [ps136,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps138 : List ℕ := [2,3,5,7]
-set_option maxRecDepth 16000 in
-private theorem run138 : sieve 33 (initial 138) (ps138.map (wheel 138))=true := by decide +kernel
-private theorem part138 : Cover.proved 13 ⟨137,138,33⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps138 run138
-    intro p hp
-    simp only [ps138,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps148 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run148 : sieve 34 (initial 148) (ps148.map (wheel 148))=true := by decide +kernel
-private theorem part148 : Cover.proved 13 ⟨139,148,34⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps148 run148
-    intro p hp
-    simp only [ps148,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps150 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run150 : sieve 35 (initial 150) (ps150.map (wheel 150))=true := by decide +kernel
-private theorem part150 : Cover.proved 13 ⟨149,150,35⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps150 run150
-    intro p hp
-    simp only [ps150,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps156 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run156 : sieve 36 (initial 156) (ps156.map (wheel 156))=true := by decide +kernel
-private theorem part156 : Cover.proved 13 ⟨151,156,36⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps156 run156
-    intro p hp
-    simp only [ps156,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps162 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run162 : sieve 37 (initial 162) (ps162.map (wheel 162))=true := by decide +kernel
-private theorem part162 : Cover.proved 13 ⟨157,162,37⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps162 run162
-    intro p hp
-    simp only [ps162,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps166 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run166 : sieve 38 (initial 166) (ps166.map (wheel 166))=true := by decide +kernel
-private theorem part166 : Cover.proved 13 ⟨163,166,38⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps166 run166
-    intro p hp
-    simp only [ps166,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps172 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run172 : sieve 39 (initial 172) (ps172.map (wheel 172))=true := by decide +kernel
-private theorem part172 : Cover.proved 13 ⟨167,172,39⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps172 run172
-    intro p hp
-    simp only [ps172,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps178 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run178 : sieve 40 (initial 178) (ps178.map (wheel 178))=true := by decide +kernel
-private theorem part178 : Cover.proved 13 ⟨173,178,40⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps178 run178
-    intro p hp
-    simp only [ps178,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps180 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run180 : sieve 41 (initial 180) (ps180.map (wheel 180))=true := by decide +kernel
-private theorem part180 : Cover.proved 13 ⟨179,180,41⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps180 run180
-    intro p hp
-    simp only [ps180,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps190 : List ℕ := [2,3,5,7,11,13]
-set_option maxRecDepth 16000 in
-private theorem run190 : sieve 42 (initial 190) (ps190.map (wheel 190))=true := by decide +kernel
-private theorem part190 : Cover.proved 13 ⟨181,190,42⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps190 run190
-    intro p hp
-    simp only [ps190,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps192 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run192 : sieve 43 (initial 192) (ps192.map (wheel 192))=true := by decide +kernel
-private theorem part192 : Cover.proved 13 ⟨191,192,43⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps192 run192
-    intro p hp
-    simp only [ps192,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps196 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run196 : sieve 44 (initial 196) (ps196.map (wheel 196))=true := by decide +kernel
-private theorem part196 : Cover.proved 13 ⟨193,196,44⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps196 run196
-    intro p hp
-    simp only [ps196,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps198 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run198 : sieve 45 (initial 198) (ps198.map (wheel 198))=true := by decide +kernel
-private theorem part198 : Cover.proved 13 ⟨197,198,45⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps198 run198
-    intro p hp
-    simp only [ps198,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def ps210 : List ℕ := [2,3,5,7,11]
-set_option maxRecDepth 16000 in
-private theorem run210 : sieve 46 (initial 210) (ps210.map (wheel 210))=true := by decide +kernel
-private theorem part210 : Cover.proved 13 ⟨199,210,46⟩ := by
-  constructor
-  · decide +kernel
-  · intro x hx
-    apply interval (by decide) ps210 run210
-    intro p hp
-    simp only [ps210,List.mem_cons,List.not_mem_nil,or_false] at hp
-    omega
-
-private def points : List Cover := [⟨2,2,1⟩,⟨3,4,2⟩,⟨5,6,3⟩,⟨7,10,4⟩,⟨11,12,5⟩,⟨13,16,6⟩,⟨17,18,7⟩,⟨19,22,8⟩,⟨23,28,9⟩,⟨29,30,10⟩,⟨31,36,11⟩,⟨37,40,12⟩,⟨41,42,13⟩,⟨43,46,14⟩,⟨47,52,15⟩,⟨53,58,16⟩,⟨59,60,17⟩,⟨61,66,18⟩,⟨67,70,19⟩,⟨71,72,20⟩,⟨73,78,21⟩,⟨79,82,22⟩,⟨83,88,23⟩,⟨89,96,24⟩,⟨97,100,25⟩,⟨101,102,26⟩,⟨103,106,27⟩,⟨107,108,28⟩,⟨109,112,29⟩,⟨113,126,30⟩,⟨127,130,31⟩,⟨131,136,32⟩,⟨137,138,33⟩,⟨139,148,34⟩,⟨149,150,35⟩,⟨151,156,36⟩,⟨157,162,37⟩,⟨163,166,38⟩,⟨167,172,39⟩,⟨173,178,40⟩,⟨179,180,41⟩,⟨181,190,42⟩,⟨191,192,43⟩,⟨193,196,44⟩,⟨197,198,45⟩,⟨199,210,46⟩]
-private theorem all_parts : ∀ e∈points,Cover.proved 13 e := by
-  unfold points
-  apply join part2
-  apply join part4
-  apply join part6
-  apply join part10
-  apply join part12
-  apply join part16
-  apply join part18
-  apply join part22
-  apply join part28
-  apply join part30
-  apply join part36
-  apply join part40
-  apply join part42
-  apply join part46
-  apply join part52
-  apply join part58
-  apply join part60
-  apply join part66
-  apply join part70
-  apply join part72
-  apply join part78
-  apply join part82
-  apply join part88
-  apply join part96
-  apply join part100
-  apply join part102
-  apply join part106
-  apply join part108
-  apply join part112
-  apply join part126
-  apply join part130
-  apply join part136
-  apply join part138
-  apply join part148
-  apply join part150
-  apply join part156
-  apply join part162
-  apply join part166
-  apply join part172
-  apply join part178
-  apply join part180
-  apply join part190
-  apply join part192
-  apply join part196
-  apply join part198
-  apply join part210
-  simp
-set_option maxRecDepth 16000 in
-private theorem covers_point :
-    ∀ y : Fin 211, 2≤y.val → ∃ e∈points,e.lo≤y.val ∧ y.val≤e.hi := by
-  have cert : ∀ y : Fin 211, 2≤y.val →
-      points.any (fun e => decide (e.lo≤y.val ∧ y.val≤e.hi)) = true := by decide +kernel
-  intro y hy
-  simpa using List.any_eq_true.mp (cert y hy)
-
-private theorem small_inputs : ∀ x y : Fin 13, 2≤x.val → 2≤y.val →
-    (x.val+y.val).primeCounting≤x.val.primeCounting+y.val.primeCounting := by decide +kernel
-
-theorem short_side {x y : ℕ} (hx : 2≤x) (hy : 2≤y) (short : min x y ≤ 210) :
-    (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
-  rcases le_total y x with le|le
-  · rw [Nat.min_eq_right le] at short
-    exact limited covers_point all_parts small_inputs hy le short
-  · rw [Nat.min_eq_left le] at short
-    simpa only [Nat.add_comm] using limited covers_point all_parts small_inputs hx le short
-
-theorem arbitrary_length (x t : ℕ) (hx : 2≤x) :
-    (x+t*210).primeCounting ≤ x.primeCounting+t*(210:ℕ).primeCounting := by
-  apply block_bound
-  intro m hm
-  exact short_side hm (by decide) (min_le_right _ _)
-  exact hx
-end WindowPacked
-
-
-namespace WindowPacked
-
+/-- Move to the final point of the same prime-counting plateau. -/
 theorem prime_endpoint (x : ℕ) :
     ∃ u, x≤u ∧ (u+1).Prime ∧ u.primeCounting=x.primeCounting := by
   classical
@@ -820,33 +704,1108 @@ theorem prime_endpoint (x : ℕ) :
 
 end WindowPacked
 
-namespace OMA.R_mo_30590_R1
-/-- Comparable summands, each one less than a prime, after the certified windows. -/
-def H1 : Prop := ∀ u v : ℕ, 211≤v → v≤u → u≤2*v → (u+1).Prime → (v+1).Prime →
-    (u+v).primeCounting ≤ u.primeCounting + v.primeCounting
+namespace WindowPacked.Table520
+private def masks2 : List ℕ := [0x1000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001,0x1000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000]
+set_option maxRecDepth 16000 in
+private theorem m2_0 : tabulate (fun i => decide ((0+i+1)%2≠0)) 0 520=0x1000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m2_1 : tabulate (fun i => decide ((1+i+1)%2≠0)) 0 520=0x1000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000001000 := by decide +kernel
+theorem eq2 : masks2=quickWheel 520 2 := by
+  unfold masks2
+  change _ = [tabulate (fun i => decide ((0+i+1)%2≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%2≠0)) 0 520]
+  rw [m2_0,m2_1]
+private def masks3 : List ℕ := [0x1000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001,0x1001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001,0x1001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000]
+set_option maxRecDepth 16000 in
+private theorem m3_0 : tabulate (fun i => decide ((0+i+1)%3≠0)) 0 520=0x1000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m3_1 : tabulate (fun i => decide ((1+i+1)%3≠0)) 0 520=0x1001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m3_2 : tabulate (fun i => decide ((2+i+1)%3≠0)) 0 520=0x1001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000001001000 := by decide +kernel
+theorem eq3 : masks3=quickWheel 520 3 := by
+  unfold masks3
+  change _ = [tabulate (fun i => decide ((0+i+1)%3≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%3≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%3≠0)) 0 520]
+  rw [m3_0,m3_1,m3_2]
+private def masks5 : List ℕ := [0x1001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001,0x1000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001,0x1001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001,0x1001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001,0x1001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m5_0 : tabulate (fun i => decide ((0+i+1)%5≠0)) 0 520=0x1001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m5_1 : tabulate (fun i => decide ((1+i+1)%5≠0)) 0 520=0x1000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m5_2 : tabulate (fun i => decide ((2+i+1)%5≠0)) 0 520=0x1001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m5_3 : tabulate (fun i => decide ((3+i+1)%5≠0)) 0 520=0x1001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m5_4 : tabulate (fun i => decide ((4+i+1)%5≠0)) 0 520=0x1001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000001001001001000 := by decide +kernel
+theorem eq5 : masks5=quickWheel 520 5 := by
+  unfold masks5
+  change _ = [tabulate (fun i => decide ((0+i+1)%5≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%5≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%5≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%5≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%5≠0)) 0 520]
+  rw [m5_0,m5_1,m5_2,m5_3,m5_4]
+private def masks7 : List ℕ := [0x1001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001,0x1001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001,0x1001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001,0x1001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001,0x1001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001,0x1001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001,0x1000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m7_0 : tabulate (fun i => decide ((0+i+1)%7≠0)) 0 520=0x1001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_1 : tabulate (fun i => decide ((1+i+1)%7≠0)) 0 520=0x1001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_2 : tabulate (fun i => decide ((2+i+1)%7≠0)) 0 520=0x1001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_3 : tabulate (fun i => decide ((3+i+1)%7≠0)) 0 520=0x1001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_4 : tabulate (fun i => decide ((4+i+1)%7≠0)) 0 520=0x1001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_5 : tabulate (fun i => decide ((5+i+1)%7≠0)) 0 520=0x1001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m7_6 : tabulate (fun i => decide ((6+i+1)%7≠0)) 0 520=0x1000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000001001001001001001000 := by decide +kernel
+theorem eq7 : masks7=quickWheel 520 7 := by
+  unfold masks7
+  change _ = [tabulate (fun i => decide ((0+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%7≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%7≠0)) 0 520]
+  rw [m7_0,m7_1,m7_2,m7_3,m7_4,m7_5,m7_6]
+private def masks11 : List ℕ := [0x1001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001,0x1001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001,0x1001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001,0x1001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001,0x1001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001,0x1001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001,0x1001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001,0x1001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001,0x1001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001,0x1000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001,0x1001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m11_0 : tabulate (fun i => decide ((0+i+1)%11≠0)) 0 520=0x1001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_1 : tabulate (fun i => decide ((1+i+1)%11≠0)) 0 520=0x1001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_2 : tabulate (fun i => decide ((2+i+1)%11≠0)) 0 520=0x1001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_3 : tabulate (fun i => decide ((3+i+1)%11≠0)) 0 520=0x1001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_4 : tabulate (fun i => decide ((4+i+1)%11≠0)) 0 520=0x1001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_5 : tabulate (fun i => decide ((5+i+1)%11≠0)) 0 520=0x1001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_6 : tabulate (fun i => decide ((6+i+1)%11≠0)) 0 520=0x1001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_7 : tabulate (fun i => decide ((7+i+1)%11≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_8 : tabulate (fun i => decide ((8+i+1)%11≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_9 : tabulate (fun i => decide ((9+i+1)%11≠0)) 0 520=0x1000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m11_10 : tabulate (fun i => decide ((10+i+1)%11≠0)) 0 520=0x1001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000001001001001001001001001001001000 := by decide +kernel
+theorem eq11 : masks11=quickWheel 520 11 := by
+  unfold masks11
+  change _ = [tabulate (fun i => decide ((0+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((7+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((8+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((9+i+1)%11≠0)) 0 520,tabulate (fun i => decide ((10+i+1)%11≠0)) 0 520]
+  rw [m11_0,m11_1,m11_2,m11_3,m11_4,m11_5,m11_6,m11_7,m11_8,m11_9,m11_10]
+private def masks13 : List ℕ := [0x1001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001,0x1000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001,0x1001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001,0x1001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001,0x1001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001,0x1001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001,0x1001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001,0x1001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001,0x1001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001,0x1001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001,0x1001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001,0x1001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001,0x1001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m13_0 : tabulate (fun i => decide ((0+i+1)%13≠0)) 0 520=0x1001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_1 : tabulate (fun i => decide ((1+i+1)%13≠0)) 0 520=0x1000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_2 : tabulate (fun i => decide ((2+i+1)%13≠0)) 0 520=0x1001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_3 : tabulate (fun i => decide ((3+i+1)%13≠0)) 0 520=0x1001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_4 : tabulate (fun i => decide ((4+i+1)%13≠0)) 0 520=0x1001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_5 : tabulate (fun i => decide ((5+i+1)%13≠0)) 0 520=0x1001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_6 : tabulate (fun i => decide ((6+i+1)%13≠0)) 0 520=0x1001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_7 : tabulate (fun i => decide ((7+i+1)%13≠0)) 0 520=0x1001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_8 : tabulate (fun i => decide ((8+i+1)%13≠0)) 0 520=0x1001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_9 : tabulate (fun i => decide ((9+i+1)%13≠0)) 0 520=0x1001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_10 : tabulate (fun i => decide ((10+i+1)%13≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_11 : tabulate (fun i => decide ((11+i+1)%13≠0)) 0 520=0x1001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m13_12 : tabulate (fun i => decide ((12+i+1)%13≠0)) 0 520=0x1001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000001001001001001001001001001001001001000 := by decide +kernel
+theorem eq13 : masks13=quickWheel 520 13 := by
+  unfold masks13
+  change _ = [tabulate (fun i => decide ((0+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((7+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((8+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((9+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((10+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((11+i+1)%13≠0)) 0 520,tabulate (fun i => decide ((12+i+1)%13≠0)) 0 520]
+  rw [m13_0,m13_1,m13_2,m13_3,m13_4,m13_5,m13_6,m13_7,m13_8,m13_9,m13_10,m13_11,m13_12]
+private def masks17 : List ℕ := [0x1001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001,0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001,0x1000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001,0x1001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001,0x1001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001,0x1001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001,0x1001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001,0x1001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001,0x1001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001,0x1001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001,0x1001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m17_0 : tabulate (fun i => decide ((0+i+1)%17≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_1 : tabulate (fun i => decide ((1+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_2 : tabulate (fun i => decide ((2+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_3 : tabulate (fun i => decide ((3+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_4 : tabulate (fun i => decide ((4+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_5 : tabulate (fun i => decide ((5+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_6 : tabulate (fun i => decide ((6+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_7 : tabulate (fun i => decide ((7+i+1)%17≠0)) 0 520=0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_8 : tabulate (fun i => decide ((8+i+1)%17≠0)) 0 520=0x1000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_9 : tabulate (fun i => decide ((9+i+1)%17≠0)) 0 520=0x1001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_10 : tabulate (fun i => decide ((10+i+1)%17≠0)) 0 520=0x1001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_11 : tabulate (fun i => decide ((11+i+1)%17≠0)) 0 520=0x1001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_12 : tabulate (fun i => decide ((12+i+1)%17≠0)) 0 520=0x1001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_13 : tabulate (fun i => decide ((13+i+1)%17≠0)) 0 520=0x1001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_14 : tabulate (fun i => decide ((14+i+1)%17≠0)) 0 520=0x1001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_15 : tabulate (fun i => decide ((15+i+1)%17≠0)) 0 520=0x1001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m17_16 : tabulate (fun i => decide ((16+i+1)%17≠0)) 0 520=0x1001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001000 := by decide +kernel
+theorem eq17 : masks17=quickWheel 520 17 := by
+  unfold masks17
+  change _ = [tabulate (fun i => decide ((0+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((7+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((8+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((9+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((10+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((11+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((12+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((13+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((14+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((15+i+1)%17≠0)) 0 520,tabulate (fun i => decide ((16+i+1)%17≠0)) 0 520]
+  rw [m17_0,m17_1,m17_2,m17_3,m17_4,m17_5,m17_6,m17_7,m17_8,m17_9,m17_10,m17_11,m17_12,m17_13,m17_14,m17_15,m17_16]
+private def masks19 : List ℕ := [0x1001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001,0x1001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001,0x1001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001,0x1001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001,0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001,0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001,0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001,0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001,0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001,0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001,0x1001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001,0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001,0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001,0x1000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001,0x1001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001,0x1001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001,0x1001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001,0x1001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001,0x1001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m19_0 : tabulate (fun i => decide ((0+i+1)%19≠0)) 0 520=0x1001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_1 : tabulate (fun i => decide ((1+i+1)%19≠0)) 0 520=0x1001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_2 : tabulate (fun i => decide ((2+i+1)%19≠0)) 0 520=0x1001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_3 : tabulate (fun i => decide ((3+i+1)%19≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_4 : tabulate (fun i => decide ((4+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_5 : tabulate (fun i => decide ((5+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_6 : tabulate (fun i => decide ((6+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_7 : tabulate (fun i => decide ((7+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_8 : tabulate (fun i => decide ((8+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_9 : tabulate (fun i => decide ((9+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_10 : tabulate (fun i => decide ((10+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_11 : tabulate (fun i => decide ((11+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_12 : tabulate (fun i => decide ((12+i+1)%19≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_13 : tabulate (fun i => decide ((13+i+1)%19≠0)) 0 520=0x1000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_14 : tabulate (fun i => decide ((14+i+1)%19≠0)) 0 520=0x1001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_15 : tabulate (fun i => decide ((15+i+1)%19≠0)) 0 520=0x1001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_16 : tabulate (fun i => decide ((16+i+1)%19≠0)) 0 520=0x1001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_17 : tabulate (fun i => decide ((17+i+1)%19≠0)) 0 520=0x1001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m19_18 : tabulate (fun i => decide ((18+i+1)%19≠0)) 0 520=0x1001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001000 := by decide +kernel
+theorem eq19 : masks19=quickWheel 520 19 := by
+  unfold masks19
+  change _ = [tabulate (fun i => decide ((0+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((7+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((8+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((9+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((10+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((11+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((12+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((13+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((14+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((15+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((16+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((17+i+1)%19≠0)) 0 520,tabulate (fun i => decide ((18+i+1)%19≠0)) 0 520]
+  rw [m19_0,m19_1,m19_2,m19_3,m19_4,m19_5,m19_6,m19_7,m19_8,m19_9,m19_10,m19_11,m19_12,m19_13,m19_14,m19_15,m19_16,m19_17,m19_18]
+private def masks23 : List ℕ := [0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001,0x1001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001,0x1000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001,0x1001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001,0x1001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001,0x1001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001,0x1001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001,0x1001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001,0x1001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001,0x1001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001,0x1001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001,0x1001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001,0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001,0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001,0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000]
+set_option maxRecDepth 16000 in
+private theorem m23_0 : tabulate (fun i => decide ((0+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_1 : tabulate (fun i => decide ((1+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_2 : tabulate (fun i => decide ((2+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_3 : tabulate (fun i => decide ((3+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_4 : tabulate (fun i => decide ((4+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_5 : tabulate (fun i => decide ((5+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_6 : tabulate (fun i => decide ((6+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_7 : tabulate (fun i => decide ((7+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_8 : tabulate (fun i => decide ((8+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_9 : tabulate (fun i => decide ((9+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_10 : tabulate (fun i => decide ((10+i+1)%23≠0)) 0 520=0x1000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_11 : tabulate (fun i => decide ((11+i+1)%23≠0)) 0 520=0x1001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_12 : tabulate (fun i => decide ((12+i+1)%23≠0)) 0 520=0x1001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_13 : tabulate (fun i => decide ((13+i+1)%23≠0)) 0 520=0x1001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_14 : tabulate (fun i => decide ((14+i+1)%23≠0)) 0 520=0x1001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_15 : tabulate (fun i => decide ((15+i+1)%23≠0)) 0 520=0x1001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_16 : tabulate (fun i => decide ((16+i+1)%23≠0)) 0 520=0x1001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_17 : tabulate (fun i => decide ((17+i+1)%23≠0)) 0 520=0x1001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_18 : tabulate (fun i => decide ((18+i+1)%23≠0)) 0 520=0x1001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_19 : tabulate (fun i => decide ((19+i+1)%23≠0)) 0 520=0x1001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_20 : tabulate (fun i => decide ((20+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_21 : tabulate (fun i => decide ((21+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem m23_22 : tabulate (fun i => decide ((22+i+1)%23≠0)) 0 520=0x1001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000001001001001001001001001001001001001001001001001001001001001001001000 := by decide +kernel
+theorem eq23 : masks23=quickWheel 520 23 := by
+  unfold masks23
+  change _ = [tabulate (fun i => decide ((0+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((1+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((2+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((3+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((4+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((5+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((6+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((7+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((8+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((9+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((10+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((11+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((12+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((13+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((14+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((15+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((16+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((17+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((18+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((19+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((20+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((21+i+1)%23≠0)) 0 520,tabulate (fun i => decide ((22+i+1)%23≠0)) 0 520]
+  rw [m23_0,m23_1,m23_2,m23_3,m23_4,m23_5,m23_6,m23_7,m23_8,m23_9,m23_10,m23_11,m23_12,m23_13,m23_14,m23_15,m23_16,m23_17,m23_18,m23_19,m23_20,m23_21,m23_22]
+end WindowPacked.Table520
 
-/-- Widely separated prime endpoints, beyond the same uniform range. -/
-def H2 : Prop := ∀ u v : ℕ, 211≤v → 2*v<u → (u+1).Prime → (v+1).Prime →
-    (u+v).primeCounting ≤ u.primeCounting + v.primeCounting
+namespace WindowPacked.Table520
+
+private def fast (b : ℕ) : Bool :=
+  decide (((b*0x1001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001 % 0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 + 0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a87a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b27b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c87c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d37d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe) &&& 0x800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800)=0)
+
+
+private def start (r : ℕ) := (masks2[r%2]!) &&& (masks3[r%3]!) &&& (masks5[r%5]!) &&& (masks7[r%7]!)
+private def tailMasks : List (List ℕ) := [masks11,masks13,masks17,masks19,masks23]
+private def row (r : ℕ) := searchMasks fast (start r) tailMasks
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem fwd_0_16 : advance 0 0 16=6 ∧ cutoffFrom 0 0 16=0x7f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_16_16 : advance 16 6 16=11 ∧ cutoffFrom 16 6 16=0x7f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f8 := by decide +kernel
+private theorem fwd_0_32 : advance 0 0 32=11 ∧ cutoffFrom 0 0 32=0x7f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := combine_forward (s:=0) (m:=16) (n:=16) fwd_0_16 fwd_16_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_32_16 : advance 32 11 16=15 ∧ cutoffFrom 32 11 16=0x7f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f4 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_48_8 : advance 48 15 8=16 ∧ cutoffFrom 48 15 8=0x7ef7ef7ef7ef7f07f07f07f0 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_56_9 : advance 56 16 9=18 ∧ cutoffFrom 56 16 9=0x7ed7ed7ed7ed7ed7ee7ee7ef7ef := by decide +kernel
+private theorem fwd_48_17 : advance 48 15 17=18 ∧ cutoffFrom 48 15 17=0x7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f0 := combine_forward (s:=48) (m:=8) (n:=9) fwd_48_8 fwd_56_9 (by decide +kernel)
+private theorem fwd_32_33 : advance 32 11 33=18 ∧ cutoffFrom 32 11 33=0x7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f4 := combine_forward (s:=32) (m:=16) (n:=17) fwd_32_16 fwd_48_17 (by decide +kernel)
+private theorem fwd_0_65 : advance 0 0 65=18 ∧ cutoffFrom 0 0 65=0x7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := combine_forward (s:=0) (m:=32) (n:=33) fwd_0_32 fwd_32_33 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_65_16 : advance 65 18 16=22 ∧ cutoffFrom 65 18 16=0x7e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_81_16 : advance 81 22 16=25 ∧ cutoffFrom 81 22 16=0x7e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e9 := by decide +kernel
+private theorem fwd_65_32 : advance 65 18 32=25 ∧ cutoffFrom 65 18 32=0x7e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed := combine_forward (s:=65) (m:=16) (n:=16) fwd_65_16 fwd_81_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_97_16 : advance 97 25 16=30 ∧ cutoffFrom 97 25 16=0x7e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e6 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_113_8 : advance 113 30 8=30 ∧ cutoffFrom 113 30 8=0x7e17e17e17e17e17e17e17e1 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_121_9 : advance 121 30 9=31 ∧ cutoffFrom 121 30 9=0x7e07e07e07e07e17e17e17e17e1 := by decide +kernel
+private theorem fwd_113_17 : advance 113 30 17=31 ∧ cutoffFrom 113 30 17=0x7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e1 := combine_forward (s:=113) (m:=8) (n:=9) fwd_113_8 fwd_121_9 (by decide +kernel)
+private theorem fwd_97_33 : advance 97 25 33=31 ∧ cutoffFrom 97 25 33=0x7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e6 := combine_forward (s:=97) (m:=16) (n:=17) fwd_97_16 fwd_113_17 (by decide +kernel)
+private theorem fwd_65_65 : advance 65 18 65=31 ∧ cutoffFrom 65 18 65=0x7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed := combine_forward (s:=65) (m:=32) (n:=33) fwd_65_32 fwd_97_33 (by decide +kernel)
+private theorem fwd_0_130 : advance 0 0 130=31 ∧ cutoffFrom 0 0 130=0x7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := combine_forward (s:=0) (m:=65) (n:=65) fwd_0_65 fwd_65_65 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_130_16 : advance 130 31 16=34 ∧ cutoffFrom 130 31 16=0x7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_146_16 : advance 146 34 16=37 ∧ cutoffFrom 146 34 16=0x7da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd := by decide +kernel
+private theorem fwd_130_32 : advance 130 31 32=37 ∧ cutoffFrom 130 31 32=0x7da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df := combine_forward (s:=130) (m:=16) (n:=16) fwd_130_16 fwd_146_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_162_16 : advance 162 37 16=40 ∧ cutoffFrom 162 37 16=0x7d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d9 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_178_8 : advance 178 40 8=42 ∧ cutoffFrom 178 40 8=0x7d57d57d57d57d57d57d67d6 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_186_9 : advance 186 42 9=44 ∧ cutoffFrom 186 42 9=0x7d37d37d37d47d47d57d57d57d5 := by decide +kernel
+private theorem fwd_178_17 : advance 178 40 17=44 ∧ cutoffFrom 178 40 17=0x7d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d6 := combine_forward (s:=178) (m:=8) (n:=9) fwd_178_8 fwd_186_9 (by decide +kernel)
+private theorem fwd_162_33 : advance 162 37 33=44 ∧ cutoffFrom 162 37 33=0x7d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d9 := combine_forward (s:=162) (m:=16) (n:=17) fwd_162_16 fwd_178_17 (by decide +kernel)
+private theorem fwd_130_65 : advance 130 31 65=44 ∧ cutoffFrom 130 31 65=0x7d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df := combine_forward (s:=130) (m:=32) (n:=33) fwd_130_32 fwd_162_33 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_195_16 : advance 195 44 16=47 ∧ cutoffFrom 195 44 16=0x7d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d3 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_211_16 : advance 211 47 16=49 ∧ cutoffFrom 211 47 16=0x7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d0 := by decide +kernel
+private theorem fwd_195_32 : advance 195 44 32=49 ∧ cutoffFrom 195 44 32=0x7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d3 := combine_forward (s:=195) (m:=16) (n:=16) fwd_195_16 fwd_211_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_227_16 : advance 227 49 16=53 ∧ cutoffFrom 227 49 16=0x7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_243_8 : advance 243 53 8=54 ∧ cutoffFrom 243 53 8=0x7c97ca7ca7ca7ca7ca7ca7ca := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_251_9 : advance 251 54 9=55 ∧ cutoffFrom 251 54 9=0x7c87c87c87c87c97c97c97c97c9 := by decide +kernel
+private theorem fwd_243_17 : advance 243 53 17=55 ∧ cutoffFrom 243 53 17=0x7c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca := combine_forward (s:=243) (m:=8) (n:=9) fwd_243_8 fwd_251_9 (by decide +kernel)
+private theorem fwd_227_33 : advance 227 49 33=55 ∧ cutoffFrom 227 49 33=0x7c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce := combine_forward (s:=227) (m:=16) (n:=17) fwd_227_16 fwd_243_17 (by decide +kernel)
+private theorem fwd_195_65 : advance 195 44 65=55 ∧ cutoffFrom 195 44 65=0x7c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d3 := combine_forward (s:=195) (m:=32) (n:=33) fwd_195_32 fwd_227_33 (by decide +kernel)
+private theorem fwd_130_130 : advance 130 31 130=55 ∧ cutoffFrom 130 31 130=0x7c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d37d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df := combine_forward (s:=130) (m:=65) (n:=65) fwd_130_65 fwd_195_65 (by decide +kernel)
+private theorem fwd_0_260 : advance 0 0 260=55 ∧ cutoffFrom 0 0 260=0x7c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d37d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := combine_forward (s:=0) (m:=130) (n:=130) fwd_0_130 fwd_130_130 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_260_16 : advance 260 55 16=58 ∧ cutoffFrom 260 55 16=0x7c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c8 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_276_16 : advance 276 58 16=61 ∧ cutoffFrom 276 58 16=0x7c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c4 := by decide +kernel
+private theorem fwd_260_32 : advance 260 55 32=61 ∧ cutoffFrom 260 55 32=0x7c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c8 := combine_forward (s:=260) (m:=16) (n:=16) fwd_260_16 fwd_276_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_292_16 : advance 292 61 16=63 ∧ cutoffFrom 292 61 16=0x7c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c1 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_308_8 : advance 308 63 8=65 ∧ cutoffFrom 308 63 8=0x7be7be7be7be7bf7bf7c07c0 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_316_9 : advance 316 65 9=66 ∧ cutoffFrom 316 65 9=0x7bd7bd7bd7bd7bd7bd7bd7bd7bd := by decide +kernel
+private theorem fwd_308_17 : advance 308 63 17=66 ∧ cutoffFrom 308 63 17=0x7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c0 := combine_forward (s:=308) (m:=8) (n:=9) fwd_308_8 fwd_316_9 (by decide +kernel)
+private theorem fwd_292_33 : advance 292 61 33=66 ∧ cutoffFrom 292 61 33=0x7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c1 := combine_forward (s:=292) (m:=16) (n:=17) fwd_292_16 fwd_308_17 (by decide +kernel)
+private theorem fwd_260_65 : advance 260 55 65=66 ∧ cutoffFrom 260 55 65=0x7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c8 := combine_forward (s:=260) (m:=32) (n:=33) fwd_260_32 fwd_292_33 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_325_16 : advance 325 66 16=68 ∧ cutoffFrom 325 66 16=0x7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_341_16 : advance 341 68 16=71 ∧ cutoffFrom 341 68 16=0x7b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb := by decide +kernel
+private theorem fwd_325_32 : advance 325 66 32=71 ∧ cutoffFrom 325 66 32=0x7b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd := combine_forward (s:=325) (m:=16) (n:=16) fwd_325_16 fwd_341_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_357_16 : advance 357 71 16=74 ∧ cutoffFrom 357 71 16=0x7b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b8 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_373_8 : advance 373 74 8=75 ∧ cutoffFrom 373 74 8=0x7b47b47b47b57b57b57b57b5 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_381_9 : advance 381 75 9=77 ∧ cutoffFrom 381 75 9=0x7b27b27b37b37b37b37b37b37b4 := by decide +kernel
+private theorem fwd_373_17 : advance 373 74 17=77 ∧ cutoffFrom 373 74 17=0x7b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b5 := combine_forward (s:=373) (m:=8) (n:=9) fwd_373_8 fwd_381_9 (by decide +kernel)
+private theorem fwd_357_33 : advance 357 71 33=77 ∧ cutoffFrom 357 71 33=0x7b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b8 := combine_forward (s:=357) (m:=16) (n:=17) fwd_357_16 fwd_373_17 (by decide +kernel)
+private theorem fwd_325_65 : advance 325 66 65=77 ∧ cutoffFrom 325 66 65=0x7b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd := combine_forward (s:=325) (m:=32) (n:=33) fwd_325_32 fwd_357_33 (by decide +kernel)
+private theorem fwd_260_130 : advance 260 55 130=77 ∧ cutoffFrom 260 55 130=0x7b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c8 := combine_forward (s:=260) (m:=65) (n:=65) fwd_260_65 fwd_325_65 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_390_16 : advance 390 77 16=79 ∧ cutoffFrom 390 77 16=0x7b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b2 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_406_16 : advance 406 79 16=82 ∧ cutoffFrom 406 79 16=0x7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b0 := by decide +kernel
+private theorem fwd_390_32 : advance 390 77 32=82 ∧ cutoffFrom 390 77 32=0x7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b2 := combine_forward (s:=390) (m:=16) (n:=16) fwd_390_16 fwd_406_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_422_16 : advance 422 82 16=84 ∧ cutoffFrom 422 82 16=0x7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_438_8 : advance 438 84 8=86 ∧ cutoffFrom 438 84 8=0x7a97a97a97a97aa7aa7aa7aa := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_446_9 : advance 446 86 9=87 ∧ cutoffFrom 446 86 9=0x7a87a87a87a87a87a87a87a97a9 := by decide +kernel
+private theorem fwd_438_17 : advance 438 84 17=87 ∧ cutoffFrom 438 84 17=0x7a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa := combine_forward (s:=438) (m:=8) (n:=9) fwd_438_8 fwd_446_9 (by decide +kernel)
+private theorem fwd_422_33 : advance 422 82 33=87 ∧ cutoffFrom 422 82 33=0x7a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad := combine_forward (s:=422) (m:=16) (n:=17) fwd_422_16 fwd_438_17 (by decide +kernel)
+private theorem fwd_390_65 : advance 390 77 65=87 ∧ cutoffFrom 390 77 65=0x7a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b2 := combine_forward (s:=390) (m:=32) (n:=33) fwd_390_32 fwd_422_33 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_455_16 : advance 455 87 16=91 ∧ cutoffFrom 455 87 16=0x7a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a8 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_471_16 : advance 471 91 16=93 ∧ cutoffFrom 471 91 16=0x7a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a4 := by decide +kernel
+private theorem fwd_455_32 : advance 455 87 32=93 ∧ cutoffFrom 455 87 32=0x7a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a8 := combine_forward (s:=455) (m:=16) (n:=16) fwd_455_16 fwd_471_16 (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem fwd_487_16 : advance 487 93 16=96 ∧ cutoffFrom 487 93 16=0x79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a2 := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_503_8 : advance 503 96 8=97 ∧ cutoffFrom 503 96 8=0x79e79e79e79f79f79f79f79f := by decide +kernel
+set_option maxRecDepth 16000 in
+private theorem fwd_511_9 : advance 511 97 9=97 ∧ cutoffFrom 511 97 9=0x79e79e79e79e79e79e79e79e79e := by decide +kernel
+private theorem fwd_503_17 : advance 503 96 17=97 ∧ cutoffFrom 503 96 17=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f := combine_forward (s:=503) (m:=8) (n:=9) fwd_503_8 fwd_511_9 (by decide +kernel)
+private theorem fwd_487_33 : advance 487 93 33=97 ∧ cutoffFrom 487 93 33=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a2 := combine_forward (s:=487) (m:=16) (n:=17) fwd_487_16 fwd_503_17 (by decide +kernel)
+private theorem fwd_455_65 : advance 455 87 65=97 ∧ cutoffFrom 455 87 65=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a8 := combine_forward (s:=455) (m:=32) (n:=33) fwd_455_32 fwd_487_33 (by decide +kernel)
+private theorem fwd_390_130 : advance 390 77 130=97 ∧ cutoffFrom 390 77 130=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a87a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b2 := combine_forward (s:=390) (m:=65) (n:=65) fwd_390_65 fwd_455_65 (by decide +kernel)
+private theorem fwd_260_260 : advance 260 55 260=97 ∧ cutoffFrom 260 55 260=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a87a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b27b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c8 := combine_forward (s:=260) (m:=130) (n:=130) fwd_260_130 fwd_390_130 (by decide +kernel)
+private theorem fwd_0_520 : advance 0 0 520=97 ∧ cutoffFrom 0 0 520=0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a87a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b27b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c87c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d37d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe := combine_forward (s:=0) (m:=260) (n:=260) fwd_0_260 fwd_260_260 (by decide +kernel)
+
+theorem running_count : advance 0 0 520=97 := fwd_0_520.1
+
+set_option maxRecDepth 16000 in
+private theorem r_value : ones 520 = 0x1001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001 := by decide +kernel
+
+set_option maxRecDepth 16000 in
+private theorem cap_value : cutoffs primeCap 520 = 0x79e79e79e79e79e79e79e79e79e79e79e79e79f79f79f79f79f79f7a07a07a07a07a17a17a17a17a17a17a17a17a27a27a27a27a37a37a37a37a37a37a37a37a47a47a47a47a47a47a47a47a47a47a47a47a57a57a57a57a67a67a77a77a77a77a87a87a87a87a87a87a87a87a97a97a97a97a97a97aa7aa7aa7aa7ab7ab7ab7ab7ab7ab7ac7ac7ad7ad7ad7ad7ad7ad7ad7ad7ad7ad7ae7ae7af7af7af7af7af7af7af7af7af7af7b07b07b07b07b07b07b07b07b17b17b17b17b27b27b27b27b27b27b27b27b37b37b37b37b37b37b47b47b47b47b57b57b57b57b57b57b67b67b67b67b67b67b77b77b77b77b77b77b77b77b87b87b87b87b87b87b97b97b97b97ba7ba7bb7bb7bb7bb7bb7bb7bb7bb7bb7bb7bc7bc7bc7bc7bc7bc7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7bd7be7be7be7be7bf7bf7c07c07c07c07c17c17c17c17c17c17c17c17c17c17c17c17c17c17c27c27c27c27c27c27c27c27c27c27c37c37c47c47c47c47c57c57c57c57c57c57c67c67c77c77c77c77c77c77c87c87c87c87c87c87c97c97c97c97c97c97ca7ca7ca7ca7ca7ca7ca7ca7ca7ca7cb7cb7cc7cc7cc7cc7cc7cc7cd7cd7cd7cd7ce7ce7cf7cf7cf7cf7d07d07d07d07d07d07d07d07d07d07d07d07d17d17d17d17d17d17d17d17d17d17d17d17d27d27d37d37d37d37d47d47d57d57d57d57d57d57d57d57d57d57d67d67d77d77d77d77d77d77d87d87d87d87d87d87d97d97d97d97da7da7da7da7da7da7db7db7db7db7db7db7dc7dc7dd7dd7dd7dd7dd7dd7dd7dd7dd7dd7de7de7df7df7df7df7df7df7e07e07e07e07e17e17e17e17e17e17e17e17e17e17e17e17e17e17e27e27e27e27e37e37e47e47e47e47e57e57e67e67e67e67e77e77e77e77e77e77e77e77e87e87e87e87e87e87e97e97e97e97ea7ea7ea7ea7ea7ea7eb7eb7ec7ec7ec7ec7ed7ed7ed7ed7ed7ed7ee7ee7ef7ef7ef7ef7ef7ef7f07f07f07f07f07f07f17f17f17f17f27f27f37f37f37f37f47f47f47f47f47f47f57f57f67f67f67f67f67f67f77f77f77f77f87f87f97f97f97f97fa7fa7fb7fb7fb7fb7fc7fc7fd7fd7fe7fe :=
+  (cutoff_zero_eq 520).symm.trans fwd_0_520.2
+
+set_option maxRecDepth 16000 in
+theorem fast_valid : fast = testPrefixes primeCap 520 := by
+  have pow_value : (4096 : ℕ)^520 = 0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 := by decide +kernel
+  have mask_value : (2048 : ℕ)*0x1001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001001 = 0x800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800800 := by decide +kernel
+  funext b
+  unfold fast testPrefixes
+  rw [r_value,cap_value,pow_value,mask_value]
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+theorem initial_valid (x : ℕ) (hx : 23≤x) : Valid x 520 (start (x%210)) := by
+  unfold start
+  rw [eq2,lookup_allowed _ _ 2 (by decide),eq3,lookup_allowed _ _ 3 (by decide),eq5,lookup_allowed _ _ 5 (by decide),eq7,lookup_allowed _ _ 7 (by decide)]
+  rw [Nat.mod_mod_of_dvd x (by decide : 2∣210),Nat.mod_mod_of_dvd x (by decide : 3∣210),Nat.mod_mod_of_dvd x (by decide : 5∣210),Nat.mod_mod_of_dvd x (by decide : 7∣210)]
+  apply narrow _ (by decide) (by omega)
+  apply narrow _ (by decide) (by omega)
+  apply narrow _ (by decide) (by omega)
+  exact allowed_valid (by decide) (by omega)
+theorem tail_masks : tailMasks = [11,13,17,19,23].map (wheel 520) := by
+  simp only [tailMasks,eq11,eq13,eq17,eq19,eq23,quickWheel_eq,List.map_cons,List.map_nil]
+
+theorem from_slices (table : allAt row 0 210) (equiv : fast=testPrefixes primeCap 520)
+    (x y : ℕ) (hx : 23≤x) (hy : 2≤y) (small : y≤520) :
+    (x+y).primeCounting≤x.primeCounting+y.primeCounting := by
+  have checked := table (x%210) (Nat.zero_le _) (Nat.mod_lt _ (by decide))
+  unfold row at checked
+  rw [tail_masks] at checked
+  apply search_masks_sound [11,13,17,19,23] _ _ (initial_valid x hx) fast _ _ checked
+  · intro p hp
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at hp
+    omega
+  · intro b valid ok
+    rw [equiv] at ok
+    exact covers_all (by decide) valid ok hy small
+
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+
+private theorem small_row_0 : ∀ y : Fin 23, 2 ≤ 0 → 2 ≤ y.val →
+    (0+y.val).primeCounting ≤ Nat.primeCounting 0+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_1 : ∀ y : Fin 23, 2 ≤ 1 → 2 ≤ y.val →
+    (1+y.val).primeCounting ≤ Nat.primeCounting 1+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_2 : ∀ y : Fin 23, 2 ≤ 2 → 2 ≤ y.val →
+    (2+y.val).primeCounting ≤ Nat.primeCounting 2+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_3 : ∀ y : Fin 23, 2 ≤ 3 → 2 ≤ y.val →
+    (3+y.val).primeCounting ≤ Nat.primeCounting 3+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_4 : ∀ y : Fin 23, 2 ≤ 4 → 2 ≤ y.val →
+    (4+y.val).primeCounting ≤ Nat.primeCounting 4+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_5 : ∀ y : Fin 23, 2 ≤ 5 → 2 ≤ y.val →
+    (5+y.val).primeCounting ≤ Nat.primeCounting 5+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_6 : ∀ y : Fin 23, 2 ≤ 6 → 2 ≤ y.val →
+    (6+y.val).primeCounting ≤ Nat.primeCounting 6+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_7 : ∀ y : Fin 23, 2 ≤ 7 → 2 ≤ y.val →
+    (7+y.val).primeCounting ≤ Nat.primeCounting 7+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_8 : ∀ y : Fin 23, 2 ≤ 8 → 2 ≤ y.val →
+    (8+y.val).primeCounting ≤ Nat.primeCounting 8+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_9 : ∀ y : Fin 23, 2 ≤ 9 → 2 ≤ y.val →
+    (9+y.val).primeCounting ≤ Nat.primeCounting 9+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_10 : ∀ y : Fin 23, 2 ≤ 10 → 2 ≤ y.val →
+    (10+y.val).primeCounting ≤ Nat.primeCounting 10+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_11 : ∀ y : Fin 23, 2 ≤ 11 → 2 ≤ y.val →
+    (11+y.val).primeCounting ≤ Nat.primeCounting 11+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_12 : ∀ y : Fin 23, 2 ≤ 12 → 2 ≤ y.val →
+    (12+y.val).primeCounting ≤ Nat.primeCounting 12+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_13 : ∀ y : Fin 23, 2 ≤ 13 → 2 ≤ y.val →
+    (13+y.val).primeCounting ≤ Nat.primeCounting 13+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_14 : ∀ y : Fin 23, 2 ≤ 14 → 2 ≤ y.val →
+    (14+y.val).primeCounting ≤ Nat.primeCounting 14+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_15 : ∀ y : Fin 23, 2 ≤ 15 → 2 ≤ y.val →
+    (15+y.val).primeCounting ≤ Nat.primeCounting 15+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_16 : ∀ y : Fin 23, 2 ≤ 16 → 2 ≤ y.val →
+    (16+y.val).primeCounting ≤ Nat.primeCounting 16+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_17 : ∀ y : Fin 23, 2 ≤ 17 → 2 ≤ y.val →
+    (17+y.val).primeCounting ≤ Nat.primeCounting 17+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_18 : ∀ y : Fin 23, 2 ≤ 18 → 2 ≤ y.val →
+    (18+y.val).primeCounting ≤ Nat.primeCounting 18+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_19 : ∀ y : Fin 23, 2 ≤ 19 → 2 ≤ y.val →
+    (19+y.val).primeCounting ≤ Nat.primeCounting 19+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_20 : ∀ y : Fin 23, 2 ≤ 20 → 2 ≤ y.val →
+    (20+y.val).primeCounting ≤ Nat.primeCounting 20+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_21 : ∀ y : Fin 23, 2 ≤ 21 → 2 ≤ y.val →
+    (21+y.val).primeCounting ≤ Nat.primeCounting 21+y.val.primeCounting := by decide +kernel
+
+private theorem small_row_22 : ∀ y : Fin 23, 2 ≤ 22 → 2 ≤ y.val →
+    (22+y.val).primeCounting ≤ Nat.primeCounting 22+y.val.primeCounting := by decide +kernel
+
+private theorem small_inputs : ∀ x y : Fin 23, 2 ≤ x.val → 2 ≤ y.val →
+    (x.val+y.val).primeCounting ≤ x.val.primeCounting+y.val.primeCounting := by
+  intro x
+  fin_cases x
+  · exact small_row_0
+  · exact small_row_1
+  · exact small_row_2
+  · exact small_row_3
+  · exact small_row_4
+  · exact small_row_5
+  · exact small_row_6
+  · exact small_row_7
+  · exact small_row_8
+  · exact small_row_9
+  · exact small_row_10
+  · exact small_row_11
+  · exact small_row_12
+  · exact small_row_13
+  · exact small_row_14
+  · exact small_row_15
+  · exact small_row_16
+  · exact small_row_17
+  · exact small_row_18
+  · exact small_row_19
+  · exact small_row_20
+  · exact small_row_21
+  · exact small_row_22
+
+theorem uniform_from_rows (rows : allAt row 0 210) :
+    ∀ x y : ℕ, 2 ≤ x → 2 ≤ y → min x y ≤ 520 →
+      (x+y).primeCounting ≤ x.primeCounting+y.primeCounting :=
+  assemble_short (from_slices rows fast_valid) small_inputs
+
+private theorem value_advance (s w : ℕ) : advance s s.primeCounting w = (s+w).primeCounting := by
+  induction w generalizing s with
+  | zero => simp [advance]
+  | succ n ih =>
+    rw [advance,←count_next,ih]
+    congr 1
+    omega
+
+private theorem pi_521 : Nat.primeCounting 521=98 := by
+  have base : Nat.primeCounting 0=0 := by decide
+  have step := value_advance 0 520
+  rw [base,Nat.zero_add,running_count] at step
+  rw [show 521=520+1 by decide,count_next,←step]
+  norm_num [show Nat.Prime (520+1) by norm_num]
+
+/-- Every prime with zero-based index at most 97 lies at or below 521. -/
+theorem endpoint_97 {j : ℕ} (hj : j ≤ 97) : Nat.nth Nat.Prime j ≤ 521 := by
+  by_contra! large
+  have bound := (count_le_iff_endpoint 521 j).mpr (by omega)
+  rw [pi_521] at bound
+  omega
+
+theorem indexed_through_97 (rows : allAt row 0 210) (i j : ℕ)
+    (hi : 1 ≤ i) (hj : 1 ≤ j) (small : j ≤ 97) :
+    Nat.nth Nat.Prime i + Nat.nth Nat.Prime j ≤ Nat.nth Nat.Prime (i+j)+1 :=
+  indexed_short (uniform_from_rows rows) i j hi hj (endpoint_97 small)
+
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_0 : allAt row 0 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_1 : allAt row 1 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_2 : allAt row 2 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_3 : allAt row 3 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_4 : allAt row 4 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_5 : allAt row 5 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_6 : allAt row 6 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_7 : allAt row 7 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_8 : allAt row 8 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_9 : allAt row 9 1 := allAt_check (by decide +kernel)
+theorem group0 : allAt row 0 10 := (allAt_join (allAt_join (allAt_join checked_0 checked_1) (allAt_join checked_2 (allAt_join checked_3 checked_4))) (allAt_join (allAt_join checked_5 checked_6) (allAt_join checked_7 (allAt_join checked_8 checked_9))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_10 : allAt row 10 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_11 : allAt row 11 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_12 : allAt row 12 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_13 : allAt row 13 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_14 : allAt row 14 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_15 : allAt row 15 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_16 : allAt row 16 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_17 : allAt row 17 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_18 : allAt row 18 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_19 : allAt row 19 1 := allAt_check (by decide +kernel)
+theorem group10 : allAt row 10 10 := (allAt_join (allAt_join (allAt_join checked_10 checked_11) (allAt_join checked_12 (allAt_join checked_13 checked_14))) (allAt_join (allAt_join checked_15 checked_16) (allAt_join checked_17 (allAt_join checked_18 checked_19))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_20 : allAt row 20 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_21 : allAt row 21 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_22 : allAt row 22 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_23 : allAt row 23 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_24 : allAt row 24 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_25 : allAt row 25 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_26 : allAt row 26 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_27 : allAt row 27 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_28 : allAt row 28 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_29 : allAt row 29 1 := allAt_check (by decide +kernel)
+theorem group20 : allAt row 20 10 := (allAt_join (allAt_join (allAt_join checked_20 checked_21) (allAt_join checked_22 (allAt_join checked_23 checked_24))) (allAt_join (allAt_join checked_25 checked_26) (allAt_join checked_27 (allAt_join checked_28 checked_29))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_30 : allAt row 30 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_31 : allAt row 31 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_32 : allAt row 32 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_33 : allAt row 33 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_34 : allAt row 34 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_35 : allAt row 35 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_36 : allAt row 36 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_37 : allAt row 37 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_38 : allAt row 38 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_39 : allAt row 39 1 := allAt_check (by decide +kernel)
+theorem group30 : allAt row 30 10 := (allAt_join (allAt_join (allAt_join checked_30 checked_31) (allAt_join checked_32 (allAt_join checked_33 checked_34))) (allAt_join (allAt_join checked_35 checked_36) (allAt_join checked_37 (allAt_join checked_38 checked_39))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_40 : allAt row 40 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_41 : allAt row 41 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_42 : allAt row 42 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_43 : allAt row 43 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_44 : allAt row 44 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_45 : allAt row 45 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_46 : allAt row 46 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_47 : allAt row 47 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_48 : allAt row 48 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_49 : allAt row 49 1 := allAt_check (by decide +kernel)
+theorem group40 : allAt row 40 10 := (allAt_join (allAt_join (allAt_join checked_40 checked_41) (allAt_join checked_42 (allAt_join checked_43 checked_44))) (allAt_join (allAt_join checked_45 checked_46) (allAt_join checked_47 (allAt_join checked_48 checked_49))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_50 : allAt row 50 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_51 : allAt row 51 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_52 : allAt row 52 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_53 : allAt row 53 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_54 : allAt row 54 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_55 : allAt row 55 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_56 : allAt row 56 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_57 : allAt row 57 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_58 : allAt row 58 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_59 : allAt row 59 1 := allAt_check (by decide +kernel)
+theorem group50 : allAt row 50 10 := (allAt_join (allAt_join (allAt_join checked_50 checked_51) (allAt_join checked_52 (allAt_join checked_53 checked_54))) (allAt_join (allAt_join checked_55 checked_56) (allAt_join checked_57 (allAt_join checked_58 checked_59))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_60 : allAt row 60 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_61 : allAt row 61 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_62 : allAt row 62 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_63 : allAt row 63 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_64 : allAt row 64 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_65 : allAt row 65 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_66 : allAt row 66 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_67 : allAt row 67 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_68 : allAt row 68 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_69 : allAt row 69 1 := allAt_check (by decide +kernel)
+theorem group60 : allAt row 60 10 := (allAt_join (allAt_join (allAt_join checked_60 checked_61) (allAt_join checked_62 (allAt_join checked_63 checked_64))) (allAt_join (allAt_join checked_65 checked_66) (allAt_join checked_67 (allAt_join checked_68 checked_69))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_70 : allAt row 70 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_71 : allAt row 71 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_72 : allAt row 72 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_73 : allAt row 73 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_74 : allAt row 74 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_75 : allAt row 75 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_76 : allAt row 76 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_77 : allAt row 77 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_78 : allAt row 78 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_79 : allAt row 79 1 := allAt_check (by decide +kernel)
+theorem group70 : allAt row 70 10 := (allAt_join (allAt_join (allAt_join checked_70 checked_71) (allAt_join checked_72 (allAt_join checked_73 checked_74))) (allAt_join (allAt_join checked_75 checked_76) (allAt_join checked_77 (allAt_join checked_78 checked_79))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_80 : allAt row 80 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_81 : allAt row 81 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_82 : allAt row 82 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_83 : allAt row 83 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_84 : allAt row 84 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_85 : allAt row 85 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_86 : allAt row 86 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_87 : allAt row 87 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_88 : allAt row 88 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_89 : allAt row 89 1 := allAt_check (by decide +kernel)
+theorem group80 : allAt row 80 10 := (allAt_join (allAt_join (allAt_join checked_80 checked_81) (allAt_join checked_82 (allAt_join checked_83 checked_84))) (allAt_join (allAt_join checked_85 checked_86) (allAt_join checked_87 (allAt_join checked_88 checked_89))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_90 : allAt row 90 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_91 : allAt row 91 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_92 : allAt row 92 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_93 : allAt row 93 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_94 : allAt row 94 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_95 : allAt row 95 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_96 : allAt row 96 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_97 : allAt row 97 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_98 : allAt row 98 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_99 : allAt row 99 1 := allAt_check (by decide +kernel)
+theorem group90 : allAt row 90 10 := (allAt_join (allAt_join (allAt_join checked_90 checked_91) (allAt_join checked_92 (allAt_join checked_93 checked_94))) (allAt_join (allAt_join checked_95 checked_96) (allAt_join checked_97 (allAt_join checked_98 checked_99))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_100 : allAt row 100 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_101 : allAt row 101 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_102 : allAt row 102 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_103 : allAt row 103 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_104 : allAt row 104 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_105 : allAt row 105 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_106 : allAt row 106 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_107 : allAt row 107 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_108 : allAt row 108 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_109 : allAt row 109 1 := allAt_check (by decide +kernel)
+theorem group100 : allAt row 100 10 := (allAt_join (allAt_join (allAt_join checked_100 checked_101) (allAt_join checked_102 (allAt_join checked_103 checked_104))) (allAt_join (allAt_join checked_105 checked_106) (allAt_join checked_107 (allAt_join checked_108 checked_109))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_110 : allAt row 110 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_111 : allAt row 111 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_112 : allAt row 112 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_113 : allAt row 113 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_114 : allAt row 114 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_115 : allAt row 115 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_116 : allAt row 116 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_117 : allAt row 117 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_118 : allAt row 118 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_119 : allAt row 119 1 := allAt_check (by decide +kernel)
+theorem group110 : allAt row 110 10 := (allAt_join (allAt_join (allAt_join checked_110 checked_111) (allAt_join checked_112 (allAt_join checked_113 checked_114))) (allAt_join (allAt_join checked_115 checked_116) (allAt_join checked_117 (allAt_join checked_118 checked_119))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_120 : allAt row 120 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_121 : allAt row 121 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_122 : allAt row 122 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_123 : allAt row 123 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_124 : allAt row 124 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_125 : allAt row 125 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_126 : allAt row 126 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_127 : allAt row 127 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_128 : allAt row 128 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_129 : allAt row 129 1 := allAt_check (by decide +kernel)
+theorem group120 : allAt row 120 10 := (allAt_join (allAt_join (allAt_join checked_120 checked_121) (allAt_join checked_122 (allAt_join checked_123 checked_124))) (allAt_join (allAt_join checked_125 checked_126) (allAt_join checked_127 (allAt_join checked_128 checked_129))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_130 : allAt row 130 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_131 : allAt row 131 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_132 : allAt row 132 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_133 : allAt row 133 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_134 : allAt row 134 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_135 : allAt row 135 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_136 : allAt row 136 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_137 : allAt row 137 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_138 : allAt row 138 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_139 : allAt row 139 1 := allAt_check (by decide +kernel)
+theorem group130 : allAt row 130 10 := (allAt_join (allAt_join (allAt_join checked_130 checked_131) (allAt_join checked_132 (allAt_join checked_133 checked_134))) (allAt_join (allAt_join checked_135 checked_136) (allAt_join checked_137 (allAt_join checked_138 checked_139))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_140 : allAt row 140 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_141 : allAt row 141 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_142 : allAt row 142 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_143 : allAt row 143 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_144 : allAt row 144 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_145 : allAt row 145 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_146 : allAt row 146 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_147 : allAt row 147 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_148 : allAt row 148 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_149 : allAt row 149 1 := allAt_check (by decide +kernel)
+theorem group140 : allAt row 140 10 := (allAt_join (allAt_join (allAt_join checked_140 checked_141) (allAt_join checked_142 (allAt_join checked_143 checked_144))) (allAt_join (allAt_join checked_145 checked_146) (allAt_join checked_147 (allAt_join checked_148 checked_149))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_150 : allAt row 150 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_151 : allAt row 151 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_152 : allAt row 152 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_153 : allAt row 153 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_154 : allAt row 154 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_155 : allAt row 155 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_156 : allAt row 156 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_157 : allAt row 157 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_158 : allAt row 158 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_159 : allAt row 159 1 := allAt_check (by decide +kernel)
+theorem group150 : allAt row 150 10 := (allAt_join (allAt_join (allAt_join checked_150 checked_151) (allAt_join checked_152 (allAt_join checked_153 checked_154))) (allAt_join (allAt_join checked_155 checked_156) (allAt_join checked_157 (allAt_join checked_158 checked_159))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_160 : allAt row 160 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_161 : allAt row 161 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_162 : allAt row 162 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_163 : allAt row 163 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_164 : allAt row 164 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_165 : allAt row 165 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_166 : allAt row 166 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_167 : allAt row 167 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_168 : allAt row 168 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_169 : allAt row 169 1 := allAt_check (by decide +kernel)
+theorem group160 : allAt row 160 10 := (allAt_join (allAt_join (allAt_join checked_160 checked_161) (allAt_join checked_162 (allAt_join checked_163 checked_164))) (allAt_join (allAt_join checked_165 checked_166) (allAt_join checked_167 (allAt_join checked_168 checked_169))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_170 : allAt row 170 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_171 : allAt row 171 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_172 : allAt row 172 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_173 : allAt row 173 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_174 : allAt row 174 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_175 : allAt row 175 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_176 : allAt row 176 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_177 : allAt row 177 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_178 : allAt row 178 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_179 : allAt row 179 1 := allAt_check (by decide +kernel)
+theorem group170 : allAt row 170 10 := (allAt_join (allAt_join (allAt_join checked_170 checked_171) (allAt_join checked_172 (allAt_join checked_173 checked_174))) (allAt_join (allAt_join checked_175 checked_176) (allAt_join checked_177 (allAt_join checked_178 checked_179))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_180 : allAt row 180 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_181 : allAt row 181 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_182 : allAt row 182 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_183 : allAt row 183 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_184 : allAt row 184 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_185 : allAt row 185 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_186 : allAt row 186 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_187 : allAt row 187 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_188 : allAt row 188 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_189 : allAt row 189 1 := allAt_check (by decide +kernel)
+theorem group180 : allAt row 180 10 := (allAt_join (allAt_join (allAt_join checked_180 checked_181) (allAt_join checked_182 (allAt_join checked_183 checked_184))) (allAt_join (allAt_join checked_185 checked_186) (allAt_join checked_187 (allAt_join checked_188 checked_189))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_190 : allAt row 190 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_191 : allAt row 191 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_192 : allAt row 192 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_193 : allAt row 193 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_194 : allAt row 194 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_195 : allAt row 195 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_196 : allAt row 196 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_197 : allAt row 197 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_198 : allAt row 198 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_199 : allAt row 199 1 := allAt_check (by decide +kernel)
+theorem group190 : allAt row 190 10 := (allAt_join (allAt_join (allAt_join checked_190 checked_191) (allAt_join checked_192 (allAt_join checked_193 checked_194))) (allAt_join (allAt_join checked_195 checked_196) (allAt_join checked_197 (allAt_join checked_198 checked_199))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+set_option maxRecDepth 16000 in
+private theorem checked_200 : allAt row 200 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_201 : allAt row 201 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_202 : allAt row 202 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_203 : allAt row 203 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_204 : allAt row 204 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_205 : allAt row 205 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_206 : allAt row 206 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_207 : allAt row 207 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_208 : allAt row 208 1 := allAt_check (by decide +kernel)
+set_option maxRecDepth 16000 in
+private theorem checked_209 : allAt row 209 1 := allAt_check (by decide +kernel)
+theorem group200 : allAt row 200 10 := (allAt_join (allAt_join (allAt_join checked_200 checked_201) (allAt_join checked_202 (allAt_join checked_203 checked_204))) (allAt_join (allAt_join checked_205 checked_206) (allAt_join checked_207 (allAt_join checked_208 checked_209))))
+end WindowPacked.Table520
+
+namespace WindowPacked.Table520
+theorem all_residues : allAt row 0 210 := (allAt_join (allAt_join (allAt_join (allAt_join group0 group10) (allAt_join group20 (allAt_join group30 group40))) (allAt_join (allAt_join group50 group60) (allAt_join group70 (allAt_join group80 group90)))) (allAt_join (allAt_join (allAt_join group100 group110) (allAt_join group120 (allAt_join group130 group140))) (allAt_join (allAt_join group150 (allAt_join group160 group170)) (allAt_join group180 (allAt_join group190 group200)))))
+end WindowPacked.Table520
+
+
+namespace WindowPacked
+
+theorem short_side (x y : ℕ) (hx : 2≤x) (hy : 2≤y) (small : min x y≤520) :
+    (x+y).primeCounting ≤ x.primeCounting+y.primeCounting :=
+  Table520.uniform_from_rows Table520.all_residues x y hx hy small
+
+theorem arbitrary_length (B x t : ℕ) (small : B≤520) (hb : 2≤B) (hx : 2≤x) :
+    (x+t*B).primeCounting ≤ x.primeCounting+t*B.primeCounting :=
+  block_bound B (fun m hm => short_side m B hm hb ((min_le_right m B).trans small)) x t hx
+
+theorem indexed_small (i j : ℕ) (hi : 1 ≤ i) (hj : 1 ≤ j) (small : j≤97) :
+    Nat.nth Nat.Prime i + Nat.nth Nat.Prime j ≤ Nat.nth Nat.Prime (i+j)+1 :=
+  Table520.indexed_through_97 Table520.all_residues i j hi hj small
+
+end WindowPacked
+
+namespace OMA.R_mo_30590_R1
+
+/-- Comparable summands beyond the uniform bound. Each one-prime terminal window forces two empty summand windows. -/
+def H1 : Prop := ∀ x y : ℕ, 520<y → y≤x → x≤2*y → (x+y).Prime →
+    (∀ d : ℕ, 0<d → (x+y).primeCounting=(x+y-d).primeCounting+1 →
+      d+2≤x ∧ x.primeCounting=(x-d).primeCounting ∧
+      d+2≤y ∧ y.primeCounting=(y-d).primeCounting) →
+    (x+y).primeCounting ≤ x.primeCounting+y.primeCounting
+
+/-- Separated summands beyond the uniform bound. Each one-prime terminal window forces two empty summand windows. -/
+def H2 : Prop := ∀ x y : ℕ, 520<y → 2*y<x → (x+y).Prime →
+    (∀ d : ℕ, 0<d → (x+y).primeCounting=(x+y-d).primeCounting+1 →
+      d+2≤x ∧ x.primeCounting=(x-d).primeCounting ∧
+      d+2≤y ∧ y.primeCounting=(y-d).primeCounting) →
+    (x+y).primeCounting ≤ x.primeCounting+y.primeCounting
 
 theorem main : H1 → H2 → type_of% @OMA.S_mo_30590.main := by
-  intro close spaced x y hx hy
-  by_cases short : min x y ≤ 210
-  · exact WindowPacked.short_side hx hy short
-  obtain ⟨u,ux,pu,cu⟩:=WindowPacked.prime_endpoint x
-  obtain ⟨v,vy,pv,cv⟩:=WindowPacked.prime_endpoint y
-  have largeX : 211≤u := by have := min_le_left x y; omega
-  have largeY : 211≤v := by have := min_le_right x y; omega
-  suffices endBound : (u+v).primeCounting≤u.primeCounting+v.primeCounting by
-    rw [cu,cv] at endBound
-    exact (Nat.monotone_primeCounting (Nat.add_le_add ux vy)).trans endBound
-  rcases le_total v u with le|le
-  · by_cases near : u≤2*v
-    · exact close u v largeY le near pu pv
-    · exact spaced u v largeY (by omega) pu pv
-  · have h : (v+u).primeCounting≤v.primeCounting+u.primeCounting := by
-      by_cases near : v≤2*u
-      · exact close v u largeX le near pv pu
-      · exact spaced v u largeX (by omega) pv pu
-    simpa only [Nat.add_comm] using h
+  intro close distant
+  exact WindowPacked.reduce_to_gaps (by decide : 3≤520) WindowPacked.short_side close distant
+
 end OMA.R_mo_30590_R1
