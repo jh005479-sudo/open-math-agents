@@ -48,3 +48,11 @@ block and the value can be chosen freely. [UniformEscape.md](UniformEscape.md)
 gives the written proof. [BandTransfer.lean](BandTransfer.lean) verifies the
 finite intersection, floor bounds and transfer from integer positions to
 sequence indices. The torus occupation lemma is proved in the manuscript.
+
+## Exact frequencies of the gaps
+
+Successive common terms differ by one, two, three or four. [GapLaw.md](GapLaw.md)
+gives the exact frequency of each, uniformly over long blocks of the sequence.
+[GapLaw.lean](GapLaw.lean) verifies the finite partitions and area sums.
+[Volume.lean](Volume.lean) also verifies the irrational-volume obstruction
+used in the uniform discrepancy argument above.
