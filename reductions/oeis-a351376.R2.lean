@@ -17,12 +17,12 @@ then a cube above the remaining deficit, then greedily remove two
 fifth powers from the overshoot. Four root-approximation losses give
 exponent (2/3)^2(4/5)^2 = 64/225.
 
-The full statement is equivalent to nonnegative rational existence
-for positive fifteenth-power-free targets and an integral prime descent.
-A rational solution clears denominators according to weights 5 and 3.
-Prime descent asks if a represented p^15 n always has a representation
-with both cube variables divisible by p^5 and fifth-power variables
-divisible by p^3. The integer universality conjecture remains open.
+Every positive n has infinitely many rational solutions with one fifth root zero
+and the other a positive integer. Symmetric cubes about 8u⁵ differ from the
+single fifth power (4u³)⁵ by 48u⁵v². An explicit integral polynomial identity
+at multiplier 6nk gives the rational solutions after division, and the
+remaining integer descent can be restricted to primes dividing six times
+its destination. This proves H1. Unspecialized integral universality remains open.
 
 Source: Zhi-Wei Sun, OEIS A351376 (2022). Registered by @JeremyDevs.
 First reduction PR #130097 was submitted independently by @josephabickel.
@@ -32,16 +32,13 @@ namespace SunCubesFifths
 open Finset
 open scoped Pointwise
 
-private def powers (p d : ℕ) [Fact p.Prime] : Finset (ZMod p) :=
-  Finset.univ.image fun x : ZMod p => x^d
-
 private theorem mem_powers {p d : ℕ} [Fact p.Prime] (a : ZMod p) :
-    a∈powers p d ↔ ∃ x : ZMod p, x^d=a := by
+    a∈(Finset.univ.image (fun x : ZMod p => x^d)) ↔ ∃ x : ZMod p, x^d=a := by
   classical
-  simp [powers]
+  simp
 
 private theorem power_count (p d : ℕ) [Fact p.Prime] (hd : 0<d) :
-    p-1 ≤ d*((powers p d).card-1) := by
+    p-1 ≤ d*(((Finset.univ.image (fun x : ZMod p => x^d))).card-1) := by
   classical
   let U := (univ : Finset (ZMod p)).erase 0
   have bound : U.card ≤ d*(U.image (fun x => x^d)).card := by
@@ -55,27 +52,26 @@ private theorem power_count (p d : ℕ) [Fact p.Prime] (hd : 0<d) :
         exact (mem_filter.mp hy).2
       _ ≤ (Polynomial.nthRoots d a).card := Multiset.toFinset_card_le _
       _ ≤ d := Polynomial.card_nthRoots _ _
-  have image_eq : U.image (fun x => x^d) = (powers p d).erase 0 := by
+  have image_eq : U.image (fun x => x^d) = ((Finset.univ.image (fun x : ZMod p => x^d))).erase 0 := by
     ext a
-    simp only [mem_image,mem_erase,mem_powers,U,mem_univ,and_true]
+    simp only [mem_image,mem_erase,U,mem_univ,and_true,true_and]
     constructor
     · rintro ⟨x,nz,rfl⟩
       exact ⟨pow_ne_zero _ nz,x,rfl⟩
     · rintro ⟨nz,x,rfl⟩
       exact ⟨x,by intro E;subst x;simp [hd.ne'] at nz,rfl⟩
-  have z : 0∈powers p d := (mem_powers _).mpr ⟨0,zero_pow hd.ne'⟩
+  have z : 0∈(Finset.univ.image (fun x : ZMod p => x^d)) := (mem_powers _).mpr ⟨0,zero_pow hd.ne'⟩
   rw [image_eq,card_erase_of_mem z] at bound
   simpa [U,ZMod.card] using bound
 
-private def common (p : ℕ) [Fact p.Prime] (a : ZMod p) : Finset (ZMod p) :=
-  (powers p 3 + powers p 3) ∩ ((powers p 5 + powers p 5).image (fun x => a+x))
-
 /-- Many distinct intermediate cube sums can be paired with a fifth-power sum. -/
 theorem common_count (p : ℕ) [Fact p.Prime] (a : ZMod p) :
-    p+14 ≤ 15*(common p a).card := by
+    p+14 ≤ let C := (Finset.univ.image (fun x : ZMod p => x^3))
+    let F := (Finset.univ.image (fun x : ZMod p => x^5))
+    15*((C+C) ∩ ((F+F).image (fun x => a+x))).card := by
   classical
-  let C := powers p 3
-  let F := powers p 5
+  let C := (Finset.univ.image (fun x : ZMod p => x^3))
+  let F := (Finset.univ.image (fun x : ZMod p => x^5))
   have C0 : 0∈C := (mem_powers _).mpr ⟨0,by norm_num⟩
   have F0 : 0∈F := (mem_powers _).mpr ⟨0,by norm_num⟩
   have C1 := power_count p 3 (by decide)
@@ -99,8 +95,11 @@ theorem common_count (p : ℕ) [Fact p.Prime] (a : ZMod p) :
 
 theorem field_solution (p : ℕ) [Fact p.Prime] (a : ZMod p) :
     ∃ x y z m : ZMod p, x^3+y^3-(z^5+m^5)=a := by
+  let C := (Finset.univ.image (fun x : ZMod p => x^3))
+  let F := (Finset.univ.image (fun x : ZMod p => x^5))
   have c := common_count p a
-  obtain ⟨s,hs⟩ := Finset.card_pos.mp (by omega : 0 < (common p a).card)
+  change p+14 ≤ 15*((C+C) ∩ ((F+F).image (fun x => a+x))).card at c
+  obtain ⟨s,hs⟩ := Finset.card_pos.mp (by omega : 0 < ((C+C) ∩ ((F+F).image (fun x => a+x))).card)
   obtain ⟨L,R⟩ := Finset.mem_inter.mp hs
   obtain ⟨X,hX,Y,hY,E⟩ := Finset.mem_add.mp L
   obtain ⟨u,hu,E'⟩ := Finset.mem_image.mp R
@@ -195,9 +194,7 @@ end SunCubesFifths
 
 namespace SunCubesFifths
 
-private def sol (N : ℤ) (q : ℤ) : Prop := ∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD q]
-
-theorem prime_power_solution (p : ℕ) [Fact p.Prime] (N : ℤ) (k : ℕ) : sol N ((p:ℤ)^(k+1)) := by
+theorem prime_power_solution (p : ℕ) [Fact p.Prime] (N : ℤ) (k : ℕ) : (∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD (((p:ℤ)^(k+1)):ℤ)]) := by
   obtain ⟨x,y,z,m,S,nonsing⟩ := smooth_field p (N:ZMod p)
   let X : ℤ := x.val
   let Y : ℤ := y.val
@@ -231,7 +228,7 @@ theorem prime_power_solution (p : ℕ) [Fact p.Prime] (N : ℤ) (k : ℕ) : sol 
     convert H using 1; ring
 
 theorem coprime_glue (N : ℤ) {q r : ℕ} (cop : q.Coprime r)
-    (A : sol N q) (B : sol N r) : sol N (q*r:ℕ) := by
+    (A : (∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD (q:ℤ)])) (B : (∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD (r:ℤ)])) : (∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD ((q*r:ℕ):ℤ)]) := by
   obtain ⟨x,y,z,m,H⟩ := A
   obtain ⟨x',y',z',m',H'⟩ := B
   obtain ⟨s,hs⟩ := Int.mod_coprime cop
@@ -250,7 +247,7 @@ theorem coprime_glue (N : ℤ) {q r : ℕ} (cop : q.Coprime r)
   exact ⟨(poly (left _ _) (left _ _) (left _ _) (left _ _)).trans H,
          (poly (right _ _) (right _ _) (right _ _) (right _ _)).trans H'⟩
 
-theorem every_modulus (N : ℤ) (q : ℕ) (hq : 0<q) : sol N q := by
+theorem every_modulus (N : ℤ) (q : ℕ) (hq : 0<q) : (∃ x y z m : ℤ, x^3+y^3-(z^5+m^5) ≡ N [ZMOD (q:ℤ)]) := by
   revert hq
   induction q using Nat.recOnPosPrimePosCoprime with
   | zero => omega
@@ -265,8 +262,6 @@ theorem every_modulus (N : ℤ) (q : ℕ) (hq : 0<q) : sol N q := by
 end SunCubesFifths
 
 namespace SunCubesFifths
-
-private def represented (n : ℕ) := ∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3
 
 private theorem root_plus (d n u : ℕ) (h : u^d≤n) : (u+1)^d ≤ 2^d*(n+1) := by
   by_cases z : u=0
@@ -316,7 +311,7 @@ private theorem four_bounds {A B a b c g n : ℕ}
   norm_num only [Nat.reduceMul] at t3
   exact t3
 
-private theorem choose_gap (n : ℕ) : ∃ g a b c : ℕ, represented (n+g) ∧
+private theorem choose_gap (n : ℕ) : ∃ g a b c : ℕ, (∃ m x y z : ℕ, z ≤ m ∧ (n+g)+z^5+m^5=x^3+y^3) ∧
     (a+1)^3 ≤ 4096*(n+1)^2 ∧ (b+1)^3 ≤ 4096*(a+1)^2 ∧
     (c+1)^5 ≤ (6^5*32^4)*(b+1)^4 ∧ (g+1)^5 ≤ (6^5*32^4)*(c+1)^4 := by
   obtain ⟨x,X,XX⟩ := root_bounds 3 n (by decide)
@@ -336,7 +331,7 @@ private theorem choose_gap (n : ℕ) : ∃ g a b c : ℕ, represented (n+g) ∧
 /-- Every integer n has a represented integer within O((n+1)^(64/225))
 above it. The exponent is stated using integer powers. -/
 theorem short_gaps : ∃ K : ℕ, 0<K ∧ ∀ n : ℕ, ∃ g : ℕ,
-    represented (n+g) ∧ (g+1)^225 ≤ K*(n+1)^64 := by
+    (∃ m x y z : ℕ, z ≤ m ∧ (n+g)+z^5+m^5=x^3+y^3) ∧ (g+1)^225 ≤ K*(n+1)^64 := by
   generalize hb : (6^5*32^4 : ℕ) = B
   generalize ha : (4096 : ℕ) = A
   have Ap : 0<A := by rw [←ha];decide
@@ -370,7 +365,7 @@ theorem natural_modulus (n q : ℕ) (hq : 0<q) :
 
 /-- Each residue class contains arbitrarily large exactly represented integers. -/
 theorem progression (n q B : ℕ) (hq : 0<q) :
-    ∃ t : ℕ, B<t ∧ t ≡ n [MOD q] ∧ represented t := by
+    ∃ t : ℕ, B<t ∧ t ≡ n [MOD q] ∧ (∃ m x y z : ℕ, z ≤ m ∧ t+z^5+m^5=x^3+y^3) := by
   obtain ⟨m,x,y,z,hzm,_,_,_,H⟩ := natural_modulus n q hq
   let u := x+q*(B+z^5+m^5+1)
   have ue : u ≡ x [MOD q] := by simp [u,Nat.ModEq]
@@ -388,15 +383,15 @@ theorem progression (n q B : ℕ) (hq : 0<q) :
   rw [←E] at L
   exact (L.add_right_cancel' _).add_right_cancel' _
 
-theorem scale_fifteenth (n k : ℕ) (H : represented n) : represented (k^15*n) := by
+theorem scale_fifteenth (n k : ℕ) (H : (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3)) : (∃ m x y z : ℕ, z ≤ m ∧ (k^15*n)+z^5+m^5=x^3+y^3) := by
   obtain ⟨m,x,y,z,le,E⟩ := H
   refine ⟨k^3*m,k^5*x,k^5*y,k^3*z,Nat.mul_le_mul_left _ le,?_⟩
   calc
     _ = k^15*(n+z^5+m^5) := by ring
     _ = _ := by rw [E];ring
 
-theorem primitive_suffices (all : ∀ n : ℕ, (∀ k : ℕ, 2≤k → ¬ k^15∣n) → represented n) :
-    ∀ n : ℕ, represented n := by
+theorem primitive_suffices (all : ∀ n : ℕ, (∀ k : ℕ, 2≤k → ¬ k^15∣n) → (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3)) :
+    ∀ n : ℕ, (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3) := by
   intro n
   induction n using Nat.strong_induction_on with
   | h n ih =>
@@ -414,8 +409,6 @@ end SunCubesFifths
 
 namespace SunCubesFifths
 
-private def ratRep (n : ℕ) := ∃ m x y z : ℚ≥0, z ≤ m ∧ (n:ℚ≥0)+z^5+m^5=x^3+y^3
-
 private theorem clear_one (r : ℚ≥0) (t k : ℕ) (h : r.den∣t) (positive : 0<k) :
     ∃ a : ℕ, (a:ℚ≥0)=(t:ℚ≥0)^k*r := by
   obtain ⟨u,eu⟩ := h
@@ -430,7 +423,7 @@ private theorem clear_one (r : ℚ≥0) (t k : ℕ) (h : r.den∣t) (positive : 
 
 /-- Nonnegative rational solutions are exactly integral solutions after a
 positive fifteenth-power scaling of the right-hand side. -/
-theorem rational_iff_scaled (n : ℕ) : ratRep n ↔ ∃ t : ℕ, 0<t ∧ represented (t^15*n) := by
+theorem rational_iff_scaled (n : ℕ) : (∃ m x y z : ℚ≥0, z ≤ m ∧ (n:ℚ≥0)+z^5+m^5=x^3+y^3) ↔ ∃ t : ℕ, 0<t ∧ (∃ m x y z : ℕ, z ≤ m ∧ (t^15*n)+z^5+m^5=x^3+y^3) := by
   constructor
   · rintro ⟨m,x,y,z,le,E⟩
     let t:=x.den*y.den*z.den*m.den
@@ -461,12 +454,95 @@ theorem rational_iff_scaled (n : ℕ) : ratRep n ↔ ∃ t : ℕ, 0<t ∧ repres
 
 end SunCubesFifths
 
+namespace SunCubesFifths
+
+/-- Symmetric cubes about 8u⁵ leave a square error, since twice the
+cube of their center is the fifth power of 4u³. -/
+theorem symmetric_identity (u v : ℤ) :
+    (8*u^5+v)^3+(8*u^5-v)^3=(4*u^3)^5+48*u^5*v^2 := by ring
+
+/-- A polynomial certificate for clearing the rational denominators.
+The single fifth base after division is the integer 4(3nk²)³. -/
+theorem polynomial_scaled (n k : ℕ) (hn : 0<n) (hk : 0<k) :
+    let q := 6*n*k
+    let M := 4*(3*n*k^2)^3
+    ∃ x y : ℕ, q^15*n+(q^3*M)^5=x^3+y^3 := by
+  let u := 18*n^2*k^3
+  let v := 72*n^3
+  have room : v ≤ 8*u^5 := by
+    have E : 8*u^5=v*(209952*n^7*k^15) := by dsimp [u,v];ring
+    rw [E];exact Nat.le_mul_of_pos_right _ (by positivity)
+  refine ⟨8*u^5+v,8*u^5-v,?_⟩
+  zify [room]
+  dsimp [u,v]
+  ring
+
+/-- Rational cube coordinates for a specific integer fifth base. -/
+theorem rational_family (n k : ℕ) (hn : 0<n) (hk : 0<k) :
+    ∃ x y : ℚ≥0, (n:ℚ≥0)+((4*(3*n*k^2)^3:ℕ):ℚ≥0)^5=x^3+y^3 := by
+  let q := 6*n*k
+  let R := 3*n*k^2
+  let M := 4*R^3
+  have hq : 0<q := by dsimp [q];positivity
+  obtain ⟨X,Y,E⟩ := polynomial_scaled n k hn hk
+  change q^15*n+(q^3*M)^5=X^3+Y^3 at E
+  have Q : (q:ℚ≥0)^15*n+((q:ℚ≥0)^3*M)^5=(X:ℚ≥0)^3+(Y:ℚ≥0)^3 := by exact_mod_cast E
+  have nz : (q:ℚ≥0)≠0 := by exact_mod_cast hq.ne'
+  refine ⟨(X:ℚ≥0)/q^5,(Y:ℚ≥0)/q^5,?_⟩
+  change (n:ℚ≥0)+(M:ℚ≥0)^5=_
+  apply (mul_right_cancel₀ (pow_ne_zero 15 nz) : _*(q:ℚ≥0)^15=_*(q:ℚ≥0)^15 → _)
+  calc
+    _ = (q:ℚ≥0)^15*n+((q:ℚ≥0)^3*M)^5 := by ring
+    _ = _ := Q
+    _ = _ := by field_simp
+
+/-- Every nonnegative rational target has two nonnegative rational cube
+roots and a single integer fifth root larger than any prescribed bound. -/
+theorem rational_with_integer_fifth (q : ℚ≥0) (B : ℕ) :
+    ∃ M : ℕ, B<M ∧ ∃ x y : ℚ≥0, q+(M:ℚ≥0)^5=x^3+y^3 := by
+  let k := B+1
+  have hk : 0<k := by dsimp [k];omega
+  have large (r : ℕ) (h : k≤r) : B<4*r^3 := calc
+    B < k := by dsimp [k];omega
+    _ ≤ r := h
+    _ ≤ r^3 := Nat.le_self_pow (by decide) _
+    _ ≤ _ := Nat.le_mul_of_pos_left _ (by decide)
+  have den : 0<q.den := q.den_pos
+  have nz : (q.den:ℚ≥0)≠0 := by exact_mod_cast den.ne'
+  by_cases zero : q.num=0
+  · have Z := NNRat.den_mul_eq_num q
+    rw [zero,Nat.cast_zero] at Z
+    have qz := (mul_eq_zero.mp Z).resolve_left nz
+    refine ⟨4*k^3,large k (le_refl _),8*(k:ℚ≥0)^5,8*(k:ℚ≥0)^5,?_⟩
+    rw [qz];push_cast;ring
+  have pos : 0<q.num := by omega
+  let n := q.num*q.den^14
+  let r := 3*q.num*q.den^13*k^2
+  let M := 4*r^3
+  have kr : k≤r := (Nat.le_self_pow (by decide : 2≠0) k).trans
+    (Nat.le_mul_of_pos_left _ (by positivity : 0<3*q.num*q.den^13))
+  have source : (q.den:ℚ≥0)^15*q=n := calc
+    _ = (q.den:ℚ≥0)^14*((q.den:ℚ≥0)*q) := by ring
+    _ = _ := by rw [NNRat.den_mul_eq_num];dsimp [n];push_cast;ring
+  have shift : 4*(3*n*k^2)^3=q.den^3*M := by dsimp [n,M,r];ring
+  obtain ⟨X,Y,E⟩ := rational_family n k (by dsimp [n];positivity) hk
+  rw [shift] at E
+  push_cast at E
+  refine ⟨M,large r kr,X/q.den^5,Y/q.den^5,?_⟩
+  apply (mul_right_cancel₀ (pow_ne_zero 15 nz) : _*(q.den:ℚ≥0)^15=_*(q.den:ℚ≥0)^15 → _)
+  calc
+    _ = (q.den:ℚ≥0)^15*q+((q.den:ℚ≥0)^3*M)^5 := by ring
+    _ = X^3+Y^3 := by rw [source];exact E
+    _ = _ := by field_simp
+
+end SunCubesFifths
+
 namespace OMA.R_oeis_a351376_R2
 open SunCubesFifths
 
 private theorem descent_one {p n : ℕ} (hp : p.Prime)
     (E : ∃ m x y z : ℕ, z ≤ m ∧ p^15*n+z^5+m^5=x^3+y^3 ∧
-      p^5∣x ∧ p^5∣y ∧ p^3∣z ∧ p^3∣m) : represented n := by
+      p^5∣x ∧ p^5∣y ∧ p^3∣z ∧ p^3∣m) : (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3) := by
   obtain ⟨_,_,_,_,le,eq,⟨x,rfl⟩,⟨y,rfl⟩,⟨z,rfl⟩,⟨m,rfl⟩⟩ := E
   have ord : z ≤ m := Nat.le_of_mul_le_mul_left le (pow_pos hp.pos _)
   refine ⟨m,x,y,z,ord,?_⟩
@@ -492,7 +568,7 @@ theorem necessary (A : type_of% @OMA.S_oeis_a351376.main) : H1 ∧ H2 := by
   constructor
   · intro n _ _
     apply (rational_iff_scaled _).mpr
-    exact ⟨1,by decide,by simpa [represented] using A n⟩
+    exact ⟨1,by decide,by simpa using A n⟩
   · intro p n _ _ _
     obtain ⟨m,x,y,z,le,E⟩ := A n
     refine ⟨p^3*m,p^5*x,p^5*y,p^3*z,Nat.mul_le_mul_left _ le,?_,dvd_mul_right _ _,dvd_mul_right _ _,dvd_mul_right _ _,dvd_mul_right _ _⟩
@@ -508,7 +584,7 @@ theorem main : H1 → H2 → type_of% @OMA.S_oeis_a351376.main := by
   · subst n;exact ⟨0,0,0,0,by decide,by decide⟩
   have hn : 0<n := by omega
   obtain ⟨t,ht,H⟩ := (rational_iff_scaled n).mp (rat n hn free)
-  suffices reduce : ∀ j : ℕ, 0<j → represented (j^15*n) → represented n from reduce t ht H
+  suffices reduce : ∀ j : ℕ, 0<j → (∃ m x y z : ℕ, z ≤ m ∧ (j^15*n)+z^5+m^5=x^3+y^3) → (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3) from reduce t ht H
   intro j
   induction j using Nat.strong_induction_on with
   | h j ih =>
@@ -519,10 +595,52 @@ theorem main : H1 → H2 → type_of% @OMA.S_oeis_a351376.main := by
     have prime : p.Prime := Nat.minFac_prime one
     have dv : p∣j := Nat.minFac_dvd j
     have E : p*(j/p)=j := Nat.mul_div_cancel' dv
-    have R : represented (p^15*((j/p)^15*n)) := by
+    have R : (∃ m x y z : ℕ, z ≤ m ∧ (p^15*((j/p)^15*n))+z^5+m^5=x^3+y^3) := by
       rwa [show p^15*((j/p)^15*n)=(p*(j/p))^15*n by ring,E]
     have jp : 0<j/p := Nat.div_pos (Nat.le_of_dvd pos dv) prime.pos
     exact ih (j/p) (Nat.div_lt_self pos prime.one_lt) jp
       (descent_one prime (down p _ prime (Nat.mul_pos (pow_pos jp _) hn) R))
+
+/-- The rational half of the reduction has an unconditional solution with
+one of the fifth roots zero. -/
+theorem rational_half_proved : H1 := by
+  intro n _ _
+  obtain ⟨M,_,x,y,E⟩ := SunCubesFifths.rational_with_integer_fifth n 0
+  exact ⟨M,x,y,0,by positivity,by simpa using E⟩
+
+/-- It suffices to descend only at primes dividing six times the destination.
+An explicit starting multiplier is 6n. -/
+theorem restricted_descent_iff :
+    (∀ p n : ℕ, p.Prime → 0<n → p∣6*n →
+      (∃ m x y z : ℕ, z ≤ m ∧ (p^15*n)+z^5+m^5=x^3+y^3) → (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3)) ↔ type_of% @OMA.S_oeis_a351376.main := by
+  constructor
+  · intro down n
+    by_cases z : n=0
+    · subst n;exact ⟨0,0,0,0,by decide,by decide⟩
+    have hn : 0<n := by omega
+    have reduce (j : ℕ) : j∣6*n → 0<j → (∃ m x y z : ℕ, z ≤ m ∧ (j^15*n)+z^5+m^5=x^3+y^3) → (∃ m x y z : ℕ, z ≤ m ∧ n+z^5+m^5=x^3+y^3) := by
+      induction j using Nat.strong_induction_on with
+      | h j ih =>
+        intro factor pos H
+        by_cases one : j=1
+        · simpa [one] using H
+        let p:=j.minFac
+        have prime : p.Prime := Nat.minFac_prime one
+        have dv : p∣j := Nat.minFac_dvd j
+        have eq : p*(j/p)=j := Nat.mul_div_cancel' dv
+        have jp : 0<j/p := Nat.div_pos (Nat.le_of_dvd pos dv) prime.pos
+        have divides : p ∣ 6*((j/p)^15*n) := by
+          rw [show 6*((j/p)^15*n)=(6*n)*(j/p)^15 by ring]
+          exact dvd_mul_of_dvd_left (dv.trans factor) _
+        have G : (∃ m x y z : ℕ, z ≤ m ∧ (p^15*((j/p)^15*n))+z^5+m^5=x^3+y^3) := by
+          rwa [show p^15*((j/p)^15*n)=(p*(j/p))^15*n by ring,eq]
+        apply ih (j/p) (Nat.div_lt_self pos prime.one_lt) (dvd_trans (Nat.div_dvd_of_dvd dv) factor) jp
+        exact down p _ prime (Nat.mul_pos (pow_pos jp _) hn) divides G
+    obtain ⟨X,Y,E⟩ := SunCubesFifths.polynomial_scaled n 1 hn (by decide)
+    apply reduce (6*n) (dvd_refl _) (by positivity)
+    refine ⟨(6*n)^3*(4*(3*n)^3),X,Y,0,by omega,?_⟩
+    simpa using E
+  · intro A p n _ _ _ _
+    exact A n
 
 end OMA.R_oeis_a351376_R2
