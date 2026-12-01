@@ -1,0 +1,28 @@
+{
+  "theorem": "A057905Batch.main",
+  "target": "OMA.R_oeis_a057905_R1.H1",
+  "lean_version": "4.33.1",
+  "mathlib_commit": "0df444a360eaa60ab8c11dca51a86af692955474",
+  "project_blobs": {
+    "statement": "795c363c56e0e01bb4e24d027802441cb556abe6",
+    "reduction": "6e69a943ef0ddc496fd01e3a686e56466e789d75"
+  },
+  "representative_classes": 3281,
+  "indices_per_class": 6488,
+  "index_tests": 21287128,
+  "row_modules": 411,
+  "range_modules": 13,
+  "row_checker_seconds": 40698.4,
+  "final": {
+    "source": "e08dbd8a379cf0f6e1d116453e19ad359fb55166c25561ffaea4f33b3df33121",
+    "object": "85bb6b2596336d1c8d32960ac901f25cee24727df731ab82771325113a123016",
+    "utc": "2026-12-01T18:24:42.271525+00:00"
+  },
+  "lean_report": "'A057905Batch.main' depends on axioms: [propext, Classical.choice, Quot.sound]",
+  "manifest_sha256": "6d01afaab59886e40953bcb8ce7133e7c925a67d7d74d25b66e985048ab91ead",
+  "proposal_file_git_blob": "be505a5171c691a929f3d3cf0a9de05908b0204c",
+  "proposal_bridge": [
+    "'A057905ProposalBridge.first' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'A057905ProposalBridge.second' depends on axioms: [propext, Classical.choice, Quot.sound]"
+  ]
+}
