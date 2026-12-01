@@ -39,3 +39,12 @@ The file imports the project's OMAStatements.S_oeis_a346308 module.
 Lean 4.33.1 with mathlib 0df444a360eaa60ab8c11dca51a86af692955474 verified its
 main theorem with propext, Classical.choice and Quot.sound. The full check
 took 117.54 seconds on one core.
+
+## Frequency of approximate matches
+
+For any fixed tolerance, the fraction of discrepancies within that tolerance
+of a chosen value tends to zero in every sufficiently long block. Both the
+block and the value can be chosen freely. [UniformEscape.md](UniformEscape.md)
+gives the written proof. [BandTransfer.lean](BandTransfer.lean) verifies the
+finite intersection, floor bounds and transfer from integer positions to
+sequence indices. The torus occupation lemma is proved in the manuscript.
