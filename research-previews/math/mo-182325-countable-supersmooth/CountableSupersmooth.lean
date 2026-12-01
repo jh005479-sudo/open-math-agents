@@ -5,7 +5,8 @@ import Mathlib
 
 Joseph Van Name asked whether a smooth function on the line with countably many exceptional
 points for each sequence of derivative multipliers must be a polynomial (MathOverflow 182325).
-The characterization and its compact uncountable witness are the last two theorems in this file.
+The first part proves the characterization and its compact uncountable witness in one dimension.
+The second part proves the operator-norm characterization and a compact witness on any real Banach space.
 The simultaneous nonvanishing result is due to Manfred Krüppel (2005), Theorem 7.
 Pietro Majer supplied an example for the Lebesgue-null and meager variants formalized in
 Left to Solve by @rynkatze. This companion addresses the distinct countable-exception question.
@@ -376,5 +377,188 @@ theorem compact_witness_of_nonpolynomial {f : ℝ → ℝ} (hf : ContDiff ℝ �
     ∃ (a : ℕ → ℝ) (K : Set ℝ), IsCompact K ∧ ¬K.Countable ∧
       ∀ x∈K, ∀ n, 1 ≤ |a n*iteratedDeriv n f x| :=
   uniform_scaling (fun n => iteratedDeriv n f) (fun n => hf.continuous_iteratedDeriv n (WithTop.coe_le_coe.mpr le_top)) (kruppel hf hpoly)
+
+end CountableSupersmooth
+
+/-! ## Real Banach spaces -/
+
+open scoped ContDiff
+open Set Filter Topology Polynomial
+namespace CountableSupersmooth
+
+variable {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+
+/-- The exceptional set can depend on the chosen sequence of scalars. -/
+def OperatorCondition (f : E → ℝ) : Prop :=
+  ∀ a : ℕ → ℝ, {x | ¬ Tendsto (fun n => |a n| * ‖iteratedFDeriv ℝ n f x‖) atTop (𝓝 0)}.Countable
+
+theorem line_iterate {f : E → ℝ} (hf : ContDiff ℝ ∞ f) (v : E) (t : ℝ) (n : ℕ) :
+    iteratedDeriv n (fun s : ℝ => f (s • v)) t =
+      iteratedFDeriv ℝ n f (t • v) (fun _ => v) := by
+  let L : ℝ →L[ℝ] E := (ContinuousLinearMap.id ℝ ℝ).smulRight v
+  change iteratedDeriv n (f ∘ L) t = _
+  rw [iteratedDeriv_eq_iteratedFDeriv,L.iteratedFDeriv_comp_right hf t (WithTop.coe_le_coe.mpr le_top)]
+  simp [L,ContinuousMultilinearMap.compContinuousLinearMap_apply]
+
+theorem polynomial_lines {f : E → ℝ} (hf : ContDiff ℝ ∞ f) (hs : OperatorCondition f) (v : E) :
+    ∃ p : ℝ[X], (fun t : ℝ => f (t • v)) = fun t => p.eval t := by
+  by_cases hv : v=0
+  · subst v
+    exact ⟨Polynomial.C (f 0),by simp⟩
+  let L : ℝ →L[ℝ] E := (ContinuousLinearMap.id ℝ ℝ).smulRight v
+  have hsm : ContDiff ℝ ∞ (fun t : ℝ => f (t • v)) := hf.comp L.contDiff
+  apply (countable_supersmooth_iff_polynomial hsm).mp
+  intro a
+  let b (n : ℕ) := |a n| * ‖v‖^n
+  apply ((hs b).preimage (smul_left_injective ℝ hv)).mono
+  intro t hbad
+  by_contra hout
+  apply hbad
+  have hlim : Tendsto (fun n => |b n| * ‖iteratedFDeriv ℝ n f (t • v)‖) atTop (𝓝 0) :=
+    by simpa using hout
+  rw [tendsto_zero_iff_norm_tendsto_zero]
+  apply squeeze_zero (fun _ => norm_nonneg _) _ hlim
+  intro n
+  have hop := (iteratedFDeriv ℝ n f (t • v)).le_opNorm (fun _ => v)
+  simp only [Finset.prod_const,Finset.card_univ,Fintype.card_fin] at hop
+  have hb : 0 ≤ b n := mul_nonneg (abs_nonneg _) (pow_nonneg (norm_nonneg _) _)
+  rw [Real.norm_eq_abs,abs_mul,abs_of_nonneg hb,line_iterate hf]
+  calc
+    _ ≤ |a n| * (‖iteratedFDeriv ℝ n f (t • v)‖ * ‖v‖ ^ n) :=
+      mul_le_mul_of_nonneg_left hop (abs_nonneg _)
+    _ = _ := by dsimp [b]; ring
+
+noncomputable def diagonal (f : E → ℝ) (n : ℕ) (v : E) : ℝ :=
+  iteratedFDeriv ℝ n f 0 (fun _ => v)
+
+theorem diagonal_analytic (f : E → ℝ) (n : ℕ) : AnalyticOnNhd ℝ (diagonal f n) univ := by
+  intro v _
+  exact (iteratedFDeriv ℝ n f 0).analyticAt.comp (analyticAt_pi_iff.mpr (fun _ => analyticAt_id))
+
+theorem line_coeff {f : E → ℝ} (hf : ContDiff ℝ ∞ f) {v : E} {p : ℝ[X]}
+    (hp : (fun t : ℝ => f (t • v)) = fun t => p.eval t) (n : ℕ) :
+    diagonal f n v = (n.factorial : ℝ) * p.coeff n := by
+  have h := line_iterate hf v 0 n
+  rw [hp,polynomial_iterate] at h
+  simpa [diagonal,← Polynomial.coeff_zero_eq_eval_zero,Polynomial.coeff_iterate_derivative,Nat.descFactorial_self,nsmul_eq_mul] using h.symm
+
+theorem uniform_line_degree [CompleteSpace E] {f : E → ℝ} (hf : ContDiff ℝ ∞ f)
+    (hlines : ∀ v : E, ∃ p : ℝ[X], (fun t : ℝ => f (t • v)) = fun t => p.eval t) :
+    ∃ N : ℕ, ∀ n>N, ∀ v, diagonal f n v=0 := by
+  let S (N : ℕ) : Set E := ⋂ n : ℕ, ⋂ (_ : N < n), {v | diagonal f n v = 0}
+  have hc (N : ℕ) : IsClosed (S N) := isClosed_iInter fun n => isClosed_iInter fun _ =>
+    isClosed_eq (continuousOn_univ.mp (diagonal_analytic f n).continuousOn) continuous_const
+  have hU : ⋃ N, S N = univ := by
+    apply Set.eq_univ_of_forall
+    intro v
+    obtain ⟨p,hp⟩ := hlines v
+    refine mem_iUnion.mpr ⟨p.natDegree, mem_iInter.mpr (fun n => mem_iInter.mpr (fun hn => ?_))⟩
+    change diagonal f n v = 0
+    rw [line_coeff hf hp,Polynomial.coeff_eq_zero_of_natDegree_lt hn,mul_zero]
+  obtain ⟨N,z,hz⟩ := nonempty_interior_of_iUnion_of_closed hc hU
+  refine ⟨N, fun n hn => ?_⟩
+  have hloc : diagonal f n =ᶠ[𝓝 z] (fun _ => 0) := by
+    filter_upwards [mem_interior_iff_mem_nhds.mp hz] with v hv
+    exact mem_iInter.mp (mem_iInter.mp hv n) hn
+  have hglob := (diagonal_analytic f n).eq_of_eventuallyEq (fun _ _ => analyticAt_const) hloc
+  exact fun v => congrFun hglob v
+
+/-- One finite Taylor polynomial centered at zero represents the function on the entire space. -/
+theorem finite_taylor [CompleteSpace E] {f : E → ℝ} (hf : ContDiff ℝ ∞ f)
+    (hlines : ∀ v : E, ∃ p : ℝ[X], (fun t : ℝ => f (t • v)) = fun t => p.eval t) :
+    ∃ N : ℕ, ∀ v : E,
+      f v = ∑ n ∈ Finset.range (N+1), diagonal f n v / n.factorial := by
+  obtain ⟨N,hN⟩ := uniform_line_degree hf hlines
+  refine ⟨N,fun v => ?_⟩
+  obtain ⟨p,hp⟩ := hlines v
+  have hdeg : p.natDegree ≤ N := by
+    by_contra! h
+    have e := line_coeff hf hp p.natDegree
+    have hz := hN p.natDegree h v
+    have hp0 : p≠0 := by intro he; simp [he] at h
+    exact (mul_ne_zero (Nat.cast_ne_zero.mpr (Nat.factorial_ne_zero _))
+      (by simpa only [Polynomial.coeff_natDegree] using (Polynomial.leadingCoeff_ne_zero.mpr hp0))) (e.symm.trans hz)
+  have he := congrFun hp 1
+  simp only [one_smul] at he
+  rw [he,Polynomial.eval_eq_sum_range' (Nat.lt_succ_of_le hdeg)]
+  apply Finset.sum_congr rfl
+  intro n _
+  rw [line_coeff hf hp,one_pow,mul_one,mul_div_cancel_left₀ _ (Nat.cast_ne_zero.mpr (Nat.factorial_ne_zero _))]
+
+/-- A finite formal series about the origin converges to the function on the whole space. -/
+def GlobalPolynomial (f : E → ℝ) : Prop :=
+  ∃ (p : FormalMultilinearSeries ℝ E ℝ) (N : ℕ), HasFiniteFPowerSeriesOnBall f p 0 N ⊤
+
+theorem global_polynomial_of_lines [CompleteSpace E] {f : E → ℝ} (hf : ContDiff ℝ ∞ f)
+    (hlines : ∀ v : E, ∃ p : ℝ[X], (fun t : ℝ => f (t • v)) = fun t => p.eval t) :
+    GlobalPolynomial f := by
+  obtain ⟨N,h⟩ := finite_taylor hf hlines
+  let p : FormalMultilinearSeries ℝ E ℝ := fun n =>
+    if n≤N then (n.factorial : ℝ)⁻¹ • iteratedFDeriv ℝ n f 0 else 0
+  refine ⟨p,N+1,HasFiniteFPowerSeriesOnBall.mk' ?_ (by simp) ?_⟩
+  · intro n hn
+    simp [p,show ¬n≤N by omega]
+  · intro y _
+    rw [zero_add,h y]
+    apply Finset.sum_congr rfl
+    intro n hn
+    have le : n≤N := Nat.lt_succ_iff.mp (Finset.mem_range.mp hn)
+    simp [p,le,diagonal,div_eq_inv_mul]
+
+theorem condition_of_global_polynomial {f : E → ℝ} (hp : GlobalPolynomial f) : OperatorCondition f := by
+  obtain ⟨p,N,hp⟩ := hp
+  intro a
+  have hall (x : E) : Tendsto (fun n => |a n| * ‖iteratedFDeriv ℝ n f x‖) atTop (𝓝 0) := by
+    have hshift := hp.changeOrigin (y:=x) (by simp)
+    rw [zero_add] at hshift
+    apply tendsto_const_nhds.congr'
+    filter_upwards [eventually_ge_atTop N] with n hn
+    have hd : iteratedFDeriv ℝ n f x = 0 := by
+      ext v
+      rw [hshift.toHasFPowerSeriesOnBall.iteratedFDeriv_eq_sum_of_completeSpace v,hshift.finite n hn]
+      simp
+    simp [hd]
+  simp [hall]
+
+/-- Countable-exception supersmoothness characterizes global continuous polynomials
+on every real Banach space, including all finite-dimensional real normed spaces. -/
+theorem operator_condition_iff_global_polynomial [CompleteSpace E] {f : E → ℝ}
+    (hf : ContDiff ℝ ∞ f) : OperatorCondition f ↔ GlobalPolynomial f :=
+  ⟨fun hs => global_polynomial_of_lines hf (polynomial_lines hf hs), condition_of_global_polynomial⟩
+
+/-- For a smooth nonpolynomial on a real Banach space, a single sequence keeps the operator
+norms bounded below on a compact uncountable subset of one line through the origin. -/
+theorem compact_operator_witness [CompleteSpace E] {f : E → ℝ} (hf : ContDiff ℝ ∞ f)
+    (hpoly : ¬ GlobalPolynomial f) :
+    ∃ (v : E) (a : ℕ → ℝ) (K : Set E), IsCompact K ∧ ¬ K.Countable ∧
+      K ⊆ Set.range (fun t : ℝ => t • v) ∧
+      ∀ x∈K, ∀ n, 1 ≤ |a n| * ‖iteratedFDeriv ℝ n f x‖ := by
+  have h := mt (global_polynomial_of_lines hf) hpoly
+  push Not at h
+  obtain ⟨v,hv⟩ := h
+  have hv0 : v≠0 := by
+    intro he
+    subst v
+    exact hv (Polynomial.C (f 0)) (by simp)
+  let L : ℝ →L[ℝ] E := (ContinuousLinearMap.id ℝ ℝ).smulRight v
+  have hsm : ContDiff ℝ ∞ (fun t : ℝ => f (t • v)) := hf.comp L.contDiff
+  obtain ⟨a,T,hT,hunc,hbound⟩ := compact_witness_of_nonpolynomial hsm (by simpa using hv)
+  refine ⟨v,fun n => |a n| * ‖v‖^n,L '' T,hT.image L.continuous,?_,?_,?_⟩
+  · intro hc
+    have hi : Function.Injective L := smul_left_injective ℝ hv0
+    exact hunc ((hc.preimage hi).mono (Set.subset_preimage_image L T))
+  · rintro _ ⟨t,_,rfl⟩
+    exact ⟨t,rfl⟩
+  · rintro _ ⟨t,ht,rfl⟩ n
+    have hb := hbound t ht n
+    rw [abs_mul,line_iterate hf] at hb
+    have hop := (iteratedFDeriv ℝ n f (t • v)).le_opNorm (fun _ => v)
+    simp only [Finset.prod_const,Finset.card_univ,Fintype.card_fin] at hop
+    rw [abs_of_nonneg (mul_nonneg (abs_nonneg _) (pow_nonneg (norm_nonneg _) _))]
+    calc
+      1 ≤ |a n| * |iteratedFDeriv ℝ n f (t • v) (fun _ => v)| := hb
+      _ ≤ |a n| * (‖iteratedFDeriv ℝ n f (t • v)‖ * ‖v‖^n) :=
+        mul_le_mul_of_nonneg_left hop (abs_nonneg _)
+      _ = _ := by change _ = _ * ‖iteratedFDeriv ℝ n f (t • v)‖; ring
 
 end CountableSupersmooth
