@@ -370,16 +370,21 @@ rm -f "$fx/search.txt"; rm -rf "$fx/meta"
 # Unknown scopes stay visible and follow the same best-effort policy, even when
 # a partial remote failure leaves an earlier filing and ten newer ones unreadable.
 setup; main0=$(git --git-dir="$fx/origin.git" rev-parse main)
-mkdir -p "$fx/meta"; : > "$fx/search.txt"
+mkdir -p "$fx/meta"
+jq --arg h "$main0" '.number=5 | .head.sha=$h | .user.login="Bob"' "$fx/pr.json" > "$fx/meta/5"
+echo "5 Bob" > "$fx/search.txt"
 for n in 6 {9..18}; do
   jq --argjson n "$n" --arg h "$(printf '%040x' "$n")" '.number=$n | .user.login="Bob" | .head.sha=$h' "$fx/pr.json" > "$fx/meta/$n"
   echo "$n Bob" >> "$fx/search.txt"
 done
 echo "7 Alice" >> "$fx/search.txt"
-export RETRY_LOG="$fx/fetch-retries" REAL_GIT
+export RETRY_LOG="$fx/fetch-retries" UNREADABLE_TREE_HEAD="$main0" REAL_GIT
 REAL_GIT=$(command -v git); : > "$RETRY_LOG"
 cat > "$fx/bin/git" <<'EOF'
 #!/usr/bin/env bash
+if [[ $* == *" diff --name-only --no-renames "* && ${!#} == "$UNREADABLE_TREE_HEAD" ]]; then
+  echo "proofs/s2.lean"; exit 1
+fi
 if [[ $* == *" fetch -q --no-tags origin "* && ${!#} == +*:refs/batch/open/* && ${*: -2:1} == origin ]]; then
   echo retry >> "$RETRY_LOG"
 fi
@@ -387,8 +392,9 @@ exec "$REAL_GIT" "$@"
 EOF
 chmod +x "$fx/bin/git"
 run || fail "unreadable objects blocked mapped work: $(tail -5 "$fx/err")"
-rm "$fx/bin/git"; unset REAL_GIT RETRY_LOG
+rm "$fx/bin/git"; unset REAL_GIT RETRY_LOG UNREADABLE_TREE_HEAD
 [[ $(wc -l < "$fx/fetch-retries") == 6 ]] || fail "unexpected number of individual Git recovery requests"
+grep -qx 5 "$fx/bc/open-paths.missing" && grep -q $'\t7\t' "$fx/bc/open-paths" && ! grep -q $'\t5\t' "$fx/bc/open-paths" || fail "partial tree diff poisoned the map"
 grep -qx 6 "$fx/bc/open-paths.missing" || fail "unreadable earlier batch disappeared from the missing list"
 grep -q 'open batches not in the map this pass' "$fx/err" || fail "the partial map was not reported"
 [[ $(git --git-dir="$fx/origin.git" rev-parse main) != "$main0" ]] || fail "nothing landed with missing objects"
@@ -409,6 +415,14 @@ printf '7 Alice\n' > "$fx/search.txt"
 rc=0; RETARGET_ON=proofs/s2.lean run || rc=$?
 [[ $rc != 0 && $(git --git-dir="$fx/origin.git" rev-parse main) == "$main0" && ! -e $fx/closed && ! -e $fx/credits.log && ! -e $fx/comment.json ]] || fail "retargeted recovery landed, closed or credited"
 rm -f "$fx/search.txt"
+# A changed named ref alone must not authorize a third-movement closure when
+# the same PR has also been retargeted to another branch.
+setup; main0=$(git --git-dir="$fx/origin.git" rev-parse main)
+mkdir -p "$fx/moved-retarget"; echo 2 > "$fx/moved-retarget/7"
+printf 'git --git-dir="%s/origin.git" update-ref refs/pull/7/head refs/heads/main\n' "$fx" > "$fx/move-advertised.sh"
+rc=0; BATCH_MOVED_DIR="$fx/moved-retarget" MOVE_MAIN_ON=proofs/s2.lean MOVE_MAIN_SCRIPT="$fx/move-advertised.sh" RETARGET_ON=proofs/s2.lean run || rc=$?
+[[ $rc != 0 && $(git --git-dir="$fx/origin.git" rev-parse main) == "$main0" && ! -e $fx/closed && ! -e $fx/comment.json ]] || fail "moved named ref closed a retargeted submission"
+[[ $(cat "$fx/moved-retarget/7") == 2 ]] || fail "retargeted submission incremented the movement count"
 # A rejected old revision cannot close a newly retargeted filing.
 setup; main0=$(git --git-dir="$fx/origin.git" rev-parse main)
 cat > "$fx/reject-changed.sh" <<'EOF'

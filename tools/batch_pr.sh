@@ -137,8 +137,13 @@ build_open_paths() {
     [[ $n =~ ^[1-9][0-9]*$ ]] || continue
     sha=$(awk -v r="refs/pull/$n/head" '$2 == r { print $1; exit }' "$out.heads")
     if [[ -z $sha ]] || ! GIT_NO_LAZY_FETCH=1 git -C "$WS" cat-file -e "$sha^{commit}" 2>/dev/null; then echo "$n" >> "$out.missing"; continue; fi
-    mb=$(git -C "$WS" merge-base refs/batch/main "$sha") || { echo "$n" >> "$out.missing"; continue; }
-    git -C "$WS" diff --name-only --no-renames "$mb" "$sha" | awk -v n="$n" -v a="$a" '{ print $0 "\t" n "\t" a }' >> "$out" || return 1
+    mb=$(GIT_NO_LAZY_FETCH=1 git -C "$WS" merge-base refs/batch/main "$sha") || { echo "$n" >> "$out.missing"; continue; }
+    # A commit can be present while a tree is unavailable. Publish its paths
+    # together only after the full diff succeeds, preserving the rest of the map.
+    if ! GIT_NO_LAZY_FETCH=1 git -C "$WS" diff --name-only --no-renames "$mb" "$sha" > "$out.paths"; then
+      echo "$n" >> "$out.missing"; continue
+    fi
+    awk -v n="$n" -v a="$a" '{ print $0 "\t" n "\t" a }' "$out.paths" >> "$out" || return 1
   done < "$queue"
   [[ -s $out.missing ]] && echo "open batches not in the map this pass (no head on GitHub, or not fetched in time): $(wc -l < "$out.missing")" >&2
   return 0
@@ -836,7 +841,13 @@ publish_batch_receipt reported >"$BC/receipt.reported.log" 2>&1 &
 (( DRY_RUN || SWEEP )) && exit 0   # the sweep only logs: it runs every few hours
 # An all-rejected batch has no push at which to revalidate. Only act on the PR
 # we actually checked; leave a different revision or retargeted PR for another pass.
-if [[ -z $MERGED ]] && (( ! CREDIT_ONLY && ! HEAD_MOVED && ! PUSH_FAILED )); then
+if (( HEAD_MOVED )); then
+  # Git may advertise a changed SHA before the API reflects it. Confirm the
+  # filing still belongs to this author and base before acting on the movement.
+  head_still_checked; hs=$?
+  (( hs <= 1 )) || exit 1
+  [[ -z ${BATCH_MOVED_DIR:-} || $hs == 1 ]] || exit 1
+elif [[ -z $MERGED ]] && (( ! CREDIT_ONLY && ! PUSH_FAILED )); then
   head_still_checked || exit 1
 fi
 # In the loop a batch whose head moved is tried again quietly; the third time it is closed (BATCH_MOVED_DIR counts).
