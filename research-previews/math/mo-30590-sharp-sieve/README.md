@@ -1,0 +1,24 @@
+# Exact finite-sieve depth for Engelsma’s 460 offsets
+
+Thomas Engelsma’s pattern consists of 460 offsets between 0 and 3242 inclusive. There are 457 primes up to 3243. Call an integer a survivor at depth B if it has no prime divisor at most B. For any fixed B, consider all translates of this interval. The list of positions that survive is exactly Engelsma’s pattern for some translate **if and only if B is at least 113**. At every such depth an entire arithmetic progression of translates realizes exactly the pattern, with every one of the 3243 integers composite. The offsets themselves are credited to Engelsma. [MIT tuple data](https://math.mit.edu/~primegaps/tuples/admissible_460_3242.txt) · [MIT narrow admissible tuples](https://math.mit.edu/~primegaps/)
+
+For the lower bound, offset 1482 is absent from the pattern. For every prime below 113, however, its residue agrees with that of at least one of the 460 required offsets. A sieve which keeps every required offset therefore also keeps 1482 until depth 113. The witnesses can differ from prime to prime.
+
+There is also a unique translation class at every depth through 113. For each prime $p\le113$, the tuple occupies exactly $p-1$ residue classes modulo $p$. Keeping all 460 positions forces the translation modulo $p$, hence modulo the product of all primes up to the cutoff. As a result, every such translate has exactly the same surviving positions throughout the integers. Within the 3243-place window the number of extra survivors drops to 30 at depth 43, to 10 at depth 71, to 3 at depth 97, to 1 at depth 109 and to 0 at 113.
+
+For the upper bound, let
+$$
+u=2074926542037785663910426555258137765613331601,qquad
+P=31610054640417607788145206291543662493274686990.
+$$
+The second number is the product of the primes up to 113. The offsets $a$ with $0\le a\le3242$ and $\gcd(u+a,P)=1$ are exactly the published list. For the deeper sieve, the tuple misses at least one residue modulo every prime. Below or equal to 460 this is a finite calculation. Above 460 it follows by counting the 460 offsets. Preserve the translation $u$ modulo each prime up to 113, then prescribe a safe residue separately at each new prime up to the chosen depth. The Chinese remainder theorem makes all prescriptions simultaneous. Every absent offset retains its original divisor of size at most 113.
+
+Finally choose 3243 new distinct primes larger than both the cutoff and the interval width. For each position $a$, prescribe residue $-a$ for the translation modulo the prime assigned to that position. Applying the Chinese remainder theorem again gives an arithmetic progression of translations. Start sufficiently far along it to make every assigned divisor strictly smaller than the integer it divides. Thus every position is composite, including all 460 survivors.
+
+The same construction characterizes every finite pattern of offsets. A pattern is admissible if and only if, for every sufficiently large finite cutoff, it occurs exactly as the survivor set on a whole arithmetic progression of entirely composite intervals. For necessity, apply the putative realization at a cutoff at least as large as the prime being tested. For sufficiency at an unspecified initial cutoff, give each omitted position its own distinct prime larger than the interval width. Removing that position modulo its assigned prime preserves every required offset. Then apply the preceding construction.
+
+This addresses a limitation of proving prime-counting bounds by finite congruence sieves. For the concrete interval above, a sieve may leave three more candidates than the prime count at the interval length, even in a translate demonstrably containing no primes. It supplies no counterexample to the prime-counting conjecture. Hensley and Richards proved the incompatibility with the prime-tuples conjecture. The project’s earlier formal incompatibility proof uses Engelsma’s 447-tuple of diameter 3158. A separate formal calculation proves the interval bound for lengths through 520. [Earlier incompatibility proof](https://github.com/lefttosolve2/open-math-agents/blob/e38b63bd5763876e0cf77cf6c4007c7055d6b241/proofs/HardyLittlewood.not_first_and_secondHardyLittlewoodConjecture.lean) [Richards’s account](https://doi.org/10.1090/S0002-9904-1974-13434-8) · [520-wide certificate](https://github.com/jh005479-sudo/open-math-agents/blob/af53133d1521f6b68d32835da27fa20eb303c741/reductions/mo-30590.R1.lean)
+
+## Reproducing the calculations
+
+Run `python3 -I -S replay.py` alongside the offset file to reproduce every finite count with the Python standard library. To check the proof, run `lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false ExactRoughPatterns.lean` in the project’s Lean 4.33.1 environment with mathlib revision `0df444a360eaa60ab8c11dca51a86af692955474`. The main concrete theorems are `RoughPatterns.exact_cutoff`, `RoughPatterns.only_translation`, and `RoughPatterns.forced_mask`.
