@@ -1,0 +1,757 @@
+import OMAStatements.S_oeis_a340497
+
+/-!
+# First appearances in the Sigrist–Sloane XOR sequence
+
+We prove the 2021 generating-function conjecture for A340494 at every
+index. Its restriction to the even integers is the registered A340497
+problem. The formal problem statement is due to @rantech-za (PR #115031).
+
+For L = 2^k, the walk stays in [0,L) until it has used exactly
+L - hole(k,x) steps out of each x. Those directed edges form a balanced
+graph. At each nonzero vertex, the last edge leads to a lower rank.
+Consequently the walk can stall only after exhausting every quota, at zero.
+Its next step lands at L. The higher half is fresh and its trajectory is
+then the XOR translate of the original walk up to the next exit.
+
+Counting the unused edges gives the first index of L. Translation gives
+the first index of L+x for x<L. The proposed generating-function
+coefficients satisfy the same identities, including the one-based offset.
+-/
+
+namespace XorMasks
+
+/-- Distance to the nearer endpoint of the dyadic block. -/
+def mid (k x : ℕ) := min x (2^k-1-x)
+
+private def dyad (n : ℕ) := if n = 0 then 0 else 2^n.log2
+
+def hole (k x : ℕ) := dyad (mid k x)
+
+def rank (k x : ℕ) := 2*mid k x + if x=0 then 0 else 1
+
+private theorem log_bounds {n : ℕ} (hn : n ≠ 0) :
+    2^n.log2 ≤ n ∧ n < 2^n.log2 * 2 := by
+  simpa [pow_succ] using (Nat.log2_eq_iff hn).mp (rfl : n.log2 = n.log2)
+
+private theorem dyad_block {e n : ℕ} (ha : 2^e ≤ n) (hb : n < 2^e * 2) :
+    dyad n = 2^e := by
+  have hn : n ≠ 0 := by have := Nat.two_pow_pos e; omega
+  have hl := (Nat.log2_eq_iff (k := e) hn).mpr ⟨ha, by simpa [pow_succ] using hb⟩
+  simp [dyad, hn, hl]
+
+private theorem dyad_le (n : ℕ) : dyad n ≤ n := by
+  by_cases h : n = 0
+  · simp [h, dyad]
+  · simpa [dyad, h] using (log_bounds h).1
+
+private theorem reflected {k x : ℕ} (hx : x < 2^k) :
+    x ^^^ (2^k-1) = 2^k-1-x := by
+  have H := congrArg BitVec.toNat (BitVec.xor_allOnes (x := BitVec.ofNatLT x hx))
+  simpa only [BitVec.toNat_xor, BitVec.toNat_allOnes, BitVec.toNat_not,
+    BitVec.toNat_ofNatLT] using H
+
+private theorem cancel (a b : ℕ) : a ^^^ (a ^^^ b) = b := by
+  rw [← Nat.xor_assoc, Nat.xor_self, Nat.zero_xor]
+
+private theorem reorder (a b c : ℕ) : (a ^^^ b) ^^^ c = (a ^^^ c) ^^^ b := by
+  rw [Nat.xor_assoc, Nat.xor_comm b c, ← Nat.xor_assoc]
+
+private theorem mid_refl {k x : ℕ} (hx : x<2^k) : mid k (2^k-1-x) = mid k x := by
+  unfold mid
+  have h : 2^k-1-(2^k-1-x) = x := by omega
+  simp [h, min_comm]
+
+private theorem mid_low {k x : ℕ} (hx : x<2^k) : mid (k+1) x = x := by
+  simp only [mid, pow_succ]
+  exact min_eq_left (by omega)
+
+private theorem mid_high {k x : ℕ} (ha : 2^k ≤ x) (hb : x<2^(k+1)) :
+    mid (k+1) x = 2^(k+1)-1-x := by
+  simp only [mid, pow_succ] at *
+  exact min_eq_right (by omega)
+
+private theorem mid_lt_half {k x : ℕ} (hx : x < 2^(k+1)) : mid (k+1) x < 2^k := by
+  by_cases H : x < 2^k
+  · rwa [mid_low H]
+  · rw [mid_high (by omega) hx, pow_succ]; omega
+
+private theorem mid_small_xor {k x q : ℕ} (hx : x<2^(k+1)) (hq : q<2^k) :
+    mid (k+1) (x ^^^ q) = mid (k+1) x ^^^ q := by
+  by_cases H : x<2^k
+  · rw [mid_low H, mid_low (Nat.xor_lt_two_pow H hq)]
+  · let M := 2^(k+1)-1
+    have hlow : M-x<2^k := by dsimp [M]; rw [pow_succ]; omega
+    have hh := Nat.xor_lt_two_pow hlow hq
+    have hq' : q < 2^(k+1) := by rw [pow_succ]; omega
+    have hfull := Nat.xor_lt_two_pow hx hq'
+    have hflip : (M-x) ^^^ q = M-(x ^^^ q) := by
+      change (2^(k+1)-1-x) ^^^ q = 2^(k+1)-1-(x ^^^ q)
+      rw [← reflected hx, ← reflected hfull, reorder]
+    rw [← mid_refl hfull, ← hflip, mid_low hh, mid_high (by omega) hx]
+
+private theorem sum_low (k : ℕ) :
+    ∑ x ∈ Finset.range (2^k), dyad x = ∑ j ∈ Finset.range k, 4^j := by
+  induction k with
+  | zero => simp [dyad]
+  | succ k ih =>
+    rw [pow_succ, Nat.mul_two, Finset.sum_range_add, ih, Finset.sum_range_succ]
+    congr 1
+    calc
+      ∑ x ∈ Finset.range (2^k), dyad (2^k+x) = ∑ _x ∈ Finset.range (2^k), 2^k := by
+        apply Finset.sum_congr rfl
+        intro x hx
+        simp only [Finset.mem_range] at hx
+        exact dyad_block (by omega) (by omega)
+      _ = 4^k := by simp [← mul_pow]
+
+theorem sum_holes (k : ℕ) :
+    ∑ x ∈ Finset.range (2^(k+1)), hole (k+1) x = 2*(∑ j ∈ Finset.range k, 4^j) := by
+  rw [pow_succ, Nat.mul_two, Finset.sum_range_add]
+  have hlow : ∑ x ∈ Finset.range (2^k), hole (k+1) x = ∑ x ∈ Finset.range (2^k), dyad x := by
+    apply Finset.sum_congr rfl
+    intro x hx
+    rw [hole, mid_low (Finset.mem_range.mp hx)]
+  have hhigh : ∑ x ∈ Finset.range (2^k), hole (k+1) (2^k+x) =
+      ∑ x ∈ Finset.range (2^k), dyad (2^k-1-x) := by
+    apply Finset.sum_congr rfl
+    intro x hx
+    have hh := Finset.mem_range.mp hx
+    rw [hole, mid_high (by omega) (by rw [pow_succ]; omega), pow_succ]
+    congr 1
+    omega
+  rw [hlow, hhigh, Finset.sum_range_reflect, sum_low]
+  omega
+
+private theorem div_leading {n : ℕ} (hn : n ≠ 0) :
+    n / 2^n.log2 = 1 := by
+  have H := log_bounds hn
+  apply Nat.div_eq_of_lt_le <;> omega
+
+private theorem small_preserves {n q : ℕ} (hq : q < dyad n) :
+    dyad (n ^^^ q) = dyad n := by
+  by_cases hn : n = 0
+  · simp [hn, dyad] at hq
+  have hd : dyad n = 2^n.log2 := by simp [dyad, hn]
+  rw [hd] at hq ⊢
+  have H : (n ^^^ q) / 2^n.log2 = 1 := by
+    rw [Nat.xor_div_two_pow, div_leading hn, Nat.div_eq_of_lt hq, Nat.xor_zero]
+  have hh := (Nat.div_eq_iff (Nat.two_pow_pos n.log2)).mp H
+  apply dyad_block <;> omega
+
+private theorem toggle_drops {n : ℕ} (hn : n ≠ 0) :
+    n ^^^ dyad n < n := by
+  have Hd : dyad n = 2^n.log2 := by simp [dyad, hn]
+  have hh : (n ^^^ 2^n.log2) / 2^n.log2 = 0 := by
+    rw [Nat.xor_div_two_pow, div_leading hn, Nat.div_self (Nat.two_pow_pos _), Nat.xor_self]
+  have hl : n ^^^ 2^n.log2 < 2^n.log2 := by
+    have h0 : (n ^^^ 2^n.log2) / 2^n.log2 < 1 := by omega
+    simpa only [one_mul] using (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos n.log2)).mp h0
+  rw [Hd]
+  exact lt_of_lt_of_le hl (log_bounds hn).1
+
+private theorem mid_terminal {k x q : ℕ} (hx : x < 2^(k+1)) (hq : q < 2^k) :
+    mid (k+1) (x ^^^ (2^(k+1)-1-q)) = mid (k+1) x ^^^ q := by
+  have hq' : q < 2^(k+1) := by rw [pow_succ]; omega
+  rw [← reflected hq', ← Nat.xor_assoc, reflected (Nat.xor_lt_two_pow hx hq'),
+    mid_refl (Nat.xor_lt_two_pow hx hq'), mid_small_xor hx hq]
+
+private theorem omitted_equal {k x y : ℕ} (hx : x < 2^k) (hy : y < 2^k)
+    (h : 2^k-hole k x ≤ x ^^^ y) : hole k y = hole k x := by
+  cases k with
+  | zero => simp only [pow_zero, Nat.lt_one_iff] at hx hy; rw [hx, hy]
+  | succ k =>
+    let q := 2^(k+1)-1-(x ^^^ y)
+    have hj := Nat.xor_lt_two_pow hx hy
+    have H : q < hole (k+1) x := by dsimp [q]; omega
+    have Hq : q < 2^k := lt_trans H (lt_of_le_of_lt (dyad_le _) (mid_lt_half hx))
+    have Hr : 2^(k+1)-1-q = x ^^^ y := by dsimp [q]; omega
+    have He := mid_terminal hx Hq
+    rw [Hr, cancel] at He
+    rw [hole, He]
+    exact small_preserves H
+
+/-- The omissions occur in symmetric pairs of directed edges. -/
+theorem used_symm {k x y : ℕ} (hx : x<2^k) (hy : y<2^k) :
+    (x ^^^ y) < 2^k-hole k x ↔ (x ^^^ y) < 2^k-hole k y := by
+  constructor
+  · intro h
+    by_contra! hn
+    rw [Nat.xor_comm] at hn
+    rw [omitted_equal hy hx hn] at h
+    rw [Nat.xor_comm] at hn
+    omega
+  · intro h
+    by_contra! hn
+    rw [omitted_equal hx hy hn] at h
+    omega
+
+theorem pred_count {k x : ℕ} (hx : x<2^k) :
+    ((Finset.range (2^k)).filter (fun y => (y ^^^ x) < 2^k-hole k y)).card =
+      2^k-hole k x := by
+  conv_rhs => rw [← Finset.card_range (2^k-hole k x)]
+  apply Finset.card_bij' (fun y _ => x ^^^ y) (fun j _ => x ^^^ j)
+  · intro y hy
+    obtain ⟨hy, he⟩ := Finset.mem_filter.mp hy
+    rw [Nat.xor_comm] at he
+    exact Finset.mem_range.mpr ((used_symm hx (Finset.mem_range.mp hy)).mpr he)
+  · intro j hj
+    have hj' := Finset.mem_range.mp hj
+    have hjfull : j < 2^k := by omega
+    have hxy := Nat.xor_lt_two_pow hx hjfull
+    refine Finset.mem_filter.mpr ⟨Finset.mem_range.mpr hxy, ?_⟩
+    rw [Nat.xor_comm (x ^^^ j) x]
+    apply (used_symm hx hxy).mp
+    rwa [cancel]
+  · intro _ _; exact cancel _ _
+  · intro _ _; exact cancel _ _
+
+/-- The last prescribed edge strictly descends toward zero. -/
+theorem last_rank {k x : ℕ} (hx : x<2^k) (hn : x≠0) :
+    rank k (x ^^^ (2^k-hole k x-1)) < rank k x := by
+  cases k with
+  | zero => simp_all
+  | succ k =>
+    by_cases hm : mid (k+1) x = 0
+    · have ht : x=2^(k+1)-1 := by unfold mid at hm; rw [min_eq_zero] at hm; omega
+      have hh : hole (k+1) x = 0 := by simp [hole, dyad, hm]
+      have hz : x ^^^ (2^(k+1)-hole (k+1) x-1) = 0 := by
+        rw [hh, Nat.sub_zero, ← ht, Nat.xor_self]
+      simp [rank, hz, hn, mid]
+    · have hh : hole (k+1) x < 2^k := lt_of_le_of_lt (dyad_le _) (mid_lt_half hx)
+      have he := mid_terminal hx hh
+      have heq : 2^(k+1)-1-hole (k+1) x = 2^(k+1)-hole (k+1) x-1 := by omega
+      rw [heq] at he
+      have hlt : mid (k+1) (x ^^^ (2^(k+1)-hole (k+1) x-1)) < mid (k+1) x := by
+        rw [he]; exact toggle_drops hm
+      unfold rank
+      split <;> omega
+
+theorem hole_lt {k x : ℕ} (hx : x < 2^k) : hole k x < 2^k :=
+  lt_of_le_of_lt ((dyad_le _).trans (min_le_left _ _)) hx
+
+@[simp] theorem hole_zero (k : ℕ) : hole k 0 = 0 := by
+  simp [hole, mid, dyad]
+
+end XorMasks
+
+namespace XorWalk
+
+structure State where
+  pos : ℕ
+  count : ℕ → ℕ
+
+def mark (x y : ℕ) : ℕ := if x=y then 1 else 0
+
+theorem mark_self (x : ℕ) : mark x x = 1 := by simp [mark]
+
+theorem mark_ne {x y : ℕ} (h : x≠y) : mark x y=0 := by simp [mark,h]
+
+def bump (c : ℕ → ℕ) (x y : ℕ) := c y + mark x y
+
+def step (s : State) : State := ⟨s.pos ^^^ s.count s.pos, bump s.count s.pos⟩
+
+def walk : ℕ → State
+  | 0 => ⟨0,fun _ => 0⟩
+  | t+1 => step (walk t)
+
+theorem cancel (a b : ℕ) : a ^^^ (a ^^^ b) = b := by
+  rw [← Nat.xor_assoc, Nat.xor_self, Nat.zero_xor]
+
+theorem edge_eq (x y j : ℕ) : x ^^^ y = j ↔ x ^^^ j = y := by
+  constructor <;> intro h <;> rw [← h, cancel]
+
+def incoming (L : ℕ) (c : ℕ → ℕ) (y : ℕ) : Finset ℕ :=
+  (Finset.range L).filter fun x => x ^^^ y < c x
+
+theorem in_iff (L : ℕ) (c : ℕ → ℕ) (x y : ℕ) : x ∈ incoming L c y ↔ x<L ∧ x^^^y<c x := by
+  exact Finset.mem_filter.trans (and_congr_left fun _ => Finset.mem_range)
+
+theorem incoming_bump (L : ℕ) (c : ℕ → ℕ) (x y : ℕ) (hx : x < L) :
+    (incoming L (bump c x) y).card = (incoming L c y).card +
+      mark (x ^^^ c x) y := by
+  classical
+  by_cases e : x ^^^ c x = y
+  · have he := (edge_eq x y _).mpr e
+    have h : incoming L (bump c x) y = insert x (incoming L c y) := by
+      apply Finset.ext
+      intro z
+      simp only [Finset.mem_insert, in_iff]
+      by_cases hz : x = z
+      · subst z; simp [bump, mark_self, hx, he]
+      · simp [bump, mark_ne hz, Ne.symm hz]
+    rw [h, Finset.card_insert_of_notMem, e, mark_self]
+    simp [incoming, he]
+  · have he : x ^^^ y ≠ c x := fun h => e ((edge_eq _ _ _).mp h)
+    have h : incoming L (bump c x) y = incoming L c y := by
+      apply Finset.ext
+      intro z
+      simp only [in_iff]
+      by_cases hz : x = z
+      · subst z
+        simp only [bump, mark_self]
+        omega
+      · simp [bump, mark_ne hz]
+    simp [h, mark_ne e]
+
+def total (L : ℕ) (c : ℕ → ℕ) := ∑ i ∈ Finset.range L, c i
+
+theorem total_bump (L : ℕ) (c : ℕ → ℕ) {x : ℕ} (hx : x < L) :
+    total L (bump c x) = total L c + 1 := by
+  simp [total, bump, mark, Finset.sum_add_distrib, Finset.sum_ite_eq, hx]
+
+/-- The cursor accounts for the difference between incoming and outgoing used edges. -/
+structure Admissible (L : ℕ) (cap : ℕ → ℕ) (s : State) : Prop where
+  inside : s.pos < L
+  bound : ∀ x < L, s.count x ≤ cap x
+  balance : ∀ y < L, s.count y + (mark s.pos y) =
+    (incoming L s.count y).card + (mark 0 y)
+
+theorem admissible_start {L : ℕ} (hL : 0 < L) (cap : ℕ → ℕ) :
+    Admissible L cap (walk 0) := by
+  refine ⟨hL, by intro x hx; exact Nat.zero_le _, ?_⟩
+  intro y hy
+  simp [walk, incoming]
+
+theorem Admissible.move {k : ℕ} {cap : ℕ → ℕ} {s : State}
+    (a : Admissible (2^k) cap s) (hcap : ∀ x < 2^k, cap x ≤ 2^k)
+    (h : s.count s.pos < cap s.pos) : Admissible (2^k) cap (step s) := by
+  refine ⟨Nat.xor_lt_two_pow a.inside (lt_of_lt_of_le h (hcap _ a.inside)), ?_, ?_⟩
+  · intro x hx
+    have hx' := a.bound x hx
+    by_cases he : s.pos = x
+    · subst x; simp [step, bump, mark_self]; omega
+    · simp [step, bump, mark_ne he, hx']
+  · intro y hy
+    have old := a.balance y hy
+    simp only [step, incoming_bump _ _ _ _ a.inside, bump]
+    omega
+
+theorem incoming_mono {L : ℕ} {c d : ℕ → ℕ} (h : ∀ x < L, c x ≤ d x) (y : ℕ) :
+    incoming L c y ⊆ incoming L d y := by
+  intro x hx
+  simp only [incoming, Finset.mem_filter, Finset.mem_range] at hx ⊢
+  exact ⟨hx.1,lt_of_lt_of_le hx.2 (h _ hx.1)⟩
+
+structure Quotas (k : ℕ) (cap rank : ℕ → ℕ) : Prop where
+  pos : ∀ x < 2^k, 0 < cap x
+  max : ∀ x < 2^k, cap x ≤ 2^k
+  balanced : ∀ x < 2^k, (incoming (2^k) cap x).card = cap x
+  last : ∀ x < 2^k, x ≠ 0 → rank (x ^^^ (cap x-1)) < rank x
+
+/-- If the cursor has exhausted its quota, balance and descent force every quota to be exhausted. -/
+theorem Admissible.stalled {k : ℕ} {cap rank : ℕ → ℕ} {s : State}
+    (a : Admissible (2^k) cap s) (Q : Quotas k cap rank)
+    (h : cap s.pos ≤ s.count s.pos) : s.pos = 0 ∧ ∀ x < 2^k, s.count x = cap x := by
+  have hp : s.pos = 0 := by
+    have inc := Finset.card_le_card (incoming_mono a.bound s.pos)
+    rw [Q.balanced _ a.inside] at inc
+    have b := a.balance _ a.inside
+    by_contra hn
+    rw [mark_self, mark_ne (Ne.symm hn)] at b
+    omega
+  refine ⟨hp, ?_⟩
+  have closed (y : ℕ) (hy : y < 2^k) : s.count y = (incoming (2^k) s.count y).card := by
+    have b := a.balance y hy
+    rw [hp] at b
+    omega
+  intro x hx
+  induction x using (measure rank).wf.induction with
+  | h x ih =>
+    by_cases hzero : x = 0
+    · subst x; rw [← hp]; exact Nat.le_antisymm (a.bound _ a.inside) h
+    by_contra hne
+    have short := lt_of_le_of_ne (a.bound x hx) hne
+    let y := x ^^^ (cap x-1)
+    have hpos := Q.pos x hx
+    have hmax := Q.max x hx
+    have hy : y < 2^k := Nat.xor_lt_two_pow hx (by omega)
+    have edge : x ^^^ y = cap x-1 := cancel _ _
+    have smaller := Q.last x hx hzero
+    have filled : s.count y = cap y := ih y smaller hy
+    have sub := incoming_mono a.bound y
+    have strict : incoming (2^k) s.count y ⊂ incoming (2^k) cap y := by
+      apply (Finset.ssubset_iff_of_subset sub).mpr
+      refine ⟨x, ?_, ?_⟩ <;>
+        simp only [incoming, Finset.mem_filter, Finset.mem_range, edge] <;> omega
+    have contra := Finset.card_lt_card strict
+    rw [← closed y hy, Q.balanced y hy, filled] at contra
+    exact lt_irrefl _ contra
+
+end XorWalk
+
+namespace XorWalk
+
+theorem total_congr {L : ℕ} {c d : ℕ → ℕ} (h : ∀ x<L, c x = d x) :
+    total L c = total L d :=
+  Finset.sum_congr rfl fun x hx => h x (Finset.mem_range.mp hx)
+
+theorem total_mono {L : ℕ} {c d : ℕ → ℕ} (h : ∀ x<L, c x ≤ d x) :
+    total L c ≤ total L d :=
+  Finset.sum_le_sum fun x hx => h x (Finset.mem_range.mp hx)
+
+theorem before_end {k : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank)
+    (t : ℕ) (ht : t ≤ total (2^k) cap) :
+    Admissible (2^k) cap (walk t) ∧ total (2^k) (walk t).count = t := by
+  induction t with
+  | zero => exact ⟨admissible_start (Nat.two_pow_pos k) cap, by simp [walk,total]⟩
+  | succ t ih =>
+    obtain ⟨a,b⟩ := ih (by omega)
+    have more : (walk t).count (walk t).pos < cap (walk t).pos := by
+      by_contra! h
+      have filled := total_congr (a.stalled Q h).2
+      omega
+    exact ⟨a.move Q.max more, (total_bump _ _ a.inside).trans (by rw [b])⟩
+
+theorem at_end {k : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank) :
+    let t := total (2^k) cap
+    (walk t).pos = 0 ∧ ∀ x<2^k, (walk t).count x = cap x := by
+  dsimp only
+  let t := total (2^k) cap
+  obtain ⟨a,b⟩ := before_end Q t (le_refl _)
+  apply a.stalled Q
+  by_contra! h
+  have a' := a.move Q.max h
+  have v := total_mono a'.bound
+  change total (2^k) (bump (walk t).count (walk t).pos) ≤ t at v
+  rw [total_bump _ _ a.inside, b] at v
+  omega
+
+theorem occurs_iff (t x : ℕ) :
+    0 < (walk t).count x ↔ ∃ i<t, (walk i).pos = x := by
+  induction t with
+  | zero => simp [walk]
+  | succ t ih =>
+    change 0 < (walk t).count x + mark (walk t).pos x ↔ _
+    by_cases he : (walk t).pos = x
+    · rw [he, mark_self]; simp only [Nat.zero_lt_succ, true_iff]
+      exact ⟨t, by omega, he⟩
+    · simp only [mark_ne he, Nat.add_zero, ih]
+      constructor
+      · rintro ⟨i,hi,eq⟩; exact ⟨i,by omega,eq⟩
+      · rintro ⟨i,hi,eq⟩
+        have ine : i ≠ t := by
+          intro h
+          exact he (h ▸ eq)
+        exact ⟨i,by omega,eq⟩
+
+theorem exits {k : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank) (h0 : cap 0=2^k) :
+    (walk (total (2^k) cap + 1)).pos = 2^k := by
+  obtain ⟨at0,counts⟩ := at_end Q
+  change _ ^^^ _ = _
+  rw [at0, Nat.zero_xor, counts 0 (Nat.two_pow_pos k), h0]
+
+theorem seen_in_block {k : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank) {x : ℕ}
+    (hx : x<2^k) : ∃ i<total (2^k) cap, (walk i).pos=x := by
+  apply (occurs_iff _ _).mp
+  rw [(at_end Q).2 x hx]
+  exact Q.pos x hx
+
+end XorWalk
+
+namespace XorWalk
+
+theorem set_high {k x : ℕ} (hx : x<2^k) : 2^k ^^^ x = 2^k+x := by
+  have h := Nat.mod_add_div (2^k ^^^ x) (2^k)
+  rw [Nat.xor_mod_two_pow, Nat.xor_div_two_pow, Nat.mod_self,
+    Nat.mod_eq_of_lt hx, Nat.div_self (Nat.two_pow_pos _), Nat.div_eq_of_lt hx,
+    Nat.zero_xor, Nat.xor_zero, Nat.mul_one] at h
+  omega
+
+theorem shifted_mark (L a b : ℕ) : mark (L^^^a) (L^^^b) = mark a b := by
+  by_cases h : a=b
+  · subst b; rw [mark_self,mark_self]
+  · have h' : L^^^a ≠ L^^^b := by
+      intro eq; have h'' := congrArg (fun z => L^^^z) eq
+      simp only [cancel] at h''
+      exact h h''
+    rw [mark_ne h, mark_ne h']
+
+/-- The untouched upper half follows the original trajectory with its high bit set. -/
+theorem shifted {k : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank) (h0 : cap 0=2^k)
+    (j : ℕ) (hj : j ≤ total (2^k) cap) :
+    let U := total (2^k) cap + 1
+    (walk (U+j)).pos = 2^k ^^^ (walk j).pos ∧
+    ∀ x<2^k, (walk (U+j)).count (2^k ^^^ x) = (walk j).count x := by
+  dsimp only
+  induction j with
+  | zero =>
+    simp only [Nat.add_zero]
+    refine ⟨by simpa [walk] using exits Q h0, ?_⟩
+    intro x hx
+    change (walk (total (2^k) cap + 1)).count (2^k ^^^ x) = 0
+    by_contra! hn
+    obtain ⟨i,hi,he⟩ := (occurs_iff (total (2^k) cap + 1) (2^k ^^^ x)).mp (by omega)
+    have small := (before_end Q i (by omega)).1.inside
+    rw [he, set_high hx] at small
+    omega
+  | succ j ih =>
+    obtain ⟨cursor,counts⟩ := ih (by omega)
+    have low := (before_end Q j (by omega)).1.inside
+    refine ⟨?_, ?_⟩
+    · change (walk (total (2^k) cap+1+j)).pos ^^^ (walk (total (2^k) cap+1+j)).count (walk (total (2^k) cap+1+j)).pos = 2^k ^^^ ((walk j).pos ^^^ (walk j).count (walk j).pos)
+      rw [cursor, counts _ low, Nat.xor_assoc]
+    · intro x hx
+      change bump (walk (total (2^k) cap+1+j)).count (walk (total (2^k) cap+1+j)).pos (2^k ^^^ x) = bump (walk j).count (walk j).pos x
+      unfold bump
+      rw [counts _ hx, cursor, shifted_mark]
+
+def FirstAt (x t : ℕ) : Prop := (walk t).pos=x ∧ ∀ j<t, (walk j).pos≠x
+
+theorem shift_first {k x t : ℕ} {cap rank : ℕ → ℕ} (Q : Quotas k cap rank)
+    (h0 : cap 0=2^k) (hx : x<2^k) (atX : FirstAt x t) :
+    FirstAt (2^k+x) (total (2^k) cap+1+t) := by
+  let U := total (2^k) cap+1
+  have ht : t ≤ total (2^k) cap := by
+    obtain ⟨i,hi,hit⟩ := seen_in_block Q hx
+    by_contra! gt
+    exact atX.2 i (by omega) hit
+  constructor
+  · rw [(shifted Q h0 t ht).1, atX.1, set_high hx]
+  · intro j hj equal
+    by_cases h : j<U
+    · have inside := (before_end Q j (by dsimp [U] at h; omega)).1.inside
+      omega
+    · let n := j-U
+      have h' : j=U+n := by dsimp [n]; omega
+      have hn : n<t := by change j<U+t at hj; omega
+      change (walk j).pos = 2^k+x at equal
+      rw [h', (shifted Q h0 n (by omega)).1, ← set_high hx] at equal
+      have back := congrArg (fun z => 2^k ^^^ z) equal
+      simp only [cancel] at back
+      exact atX.2 n hn back
+
+end XorWalk
+
+namespace XorWalk
+
+def quota (k x : ℕ) := 2^k - XorMasks.hole k x
+
+theorem block_quota (k : ℕ) : Quotas k (quota k) (XorMasks.rank k) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro x hx; exact Nat.sub_pos_of_lt (XorMasks.hole_lt hx)
+  · intro x hx; exact Nat.sub_le _ _
+  · intro x hx; exact XorMasks.pred_count hx
+  · intro x hx nz; exact XorMasks.last_rank hx nz
+
+theorem quota_zero (k : ℕ) : quota k 0 = 2^k := by simp [quota,XorMasks.hole_zero]
+
+theorem block_time (k : ℕ) :
+    total (2^k) (quota k)+1 = 2^(2*k)+1-2*(∑ j ∈ Finset.range (k-1),4^j) := by
+  have h : total (2^k) (quota k) + (∑ x ∈ Finset.range (2^k), XorMasks.hole k x) =
+      2^k * 2^k := by
+    unfold total
+    rw [← Finset.sum_add_distrib]
+    calc
+      _ = ∑ _x ∈ Finset.range (2^k), 2^k := by
+        apply Finset.sum_congr rfl
+        intro x hx
+        exact Nat.sub_add_cancel (XorMasks.hole_lt (Finset.mem_range.mp hx)).le
+      _ = _ := by simp
+  rw [← pow_add, ← two_mul] at h
+  cases k with
+  | zero => simp [total,quota]
+  | succ k =>
+    rw [XorMasks.sum_holes] at h
+    simp only [Nat.add_one_sub_one]
+    omega
+
+end XorWalk
+
+namespace XorWalk
+open OMA.S_oeis_a340497
+
+/-- The cursor positions strictly before time t, in their original order. -/
+def history : ℕ → List ℕ
+  | 0 => []
+  | t+1 => history t ++ [(walk t).pos]
+
+theorem history_length (t : ℕ) : (history t).length = t := by
+  induction t with
+  | zero => rfl
+  | succ t ih => simp [history,ih]
+
+theorem history_count (t x : ℕ) : (history t).count x = (walk t).count x := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    change ((history t) ++ [(walk t).pos]).count x = bump (walk t).count (walk t).pos x
+    rw [List.count_append, ih]
+    by_cases h : (walk t).pos = x
+    · simp [h,bump,mark_self]
+    · simp [bump,mark_ne h,h]
+
+theorem get_last (t p : ℕ) : ((history t)++[p]).getD t 0 = p := by
+  rw [List.getD_append_right _ _ _ _ (le_of_eq (history_length t)), history_length]
+  simp
+
+theorem agree_list (t : ℕ) : xPrefix (t+1) = (history t) ++ [(walk t).pos] := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    rw [xPrefix, ih]
+    simp only [get_last, List.take_left' (history_length t), history_count]
+    rfl
+
+theorem agree (t : ℕ) : x (t+1) = (walk t).pos := by
+  unfold x
+  rw [agree_list, Nat.add_sub_cancel]
+  exact get_last t _
+
+end XorWalk
+
+namespace XorCoeff
+
+open OMA.S_oeis_a340497
+
+private def term (m t : ℕ) : ℤ := (g (t+1)-g t)*((m / 2^t : ℕ) : ℤ)
+
+private theorem term_zero {m t : ℕ} (h : m < 2^t) : term m t = 0 := by
+  simp [term, Nat.div_eq_of_lt h]
+
+private theorem trunc (m k : ℕ) (h : m < 2^(k+1)) :
+    gfCoeff m = 1+2*(m:ℤ) + ∑ t ∈ Finset.Icc 1 k, term m t := by
+  unfold gfCoeff
+  change _ + (∑ t ∈ Finset.Icc 1 m, term m t) = _ + _
+  congr 1
+  by_cases hc : m ≤ k
+  · apply Finset.sum_subset (Finset.Icc_subset_Icc le_rfl hc)
+    intro t ht he
+    simp only [Finset.mem_Icc] at ht he
+    have hj : t < 2^t := Nat.lt_two_pow_self
+    apply term_zero; omega
+  · symm
+    apply Finset.sum_subset (Finset.Icc_subset_Icc le_rfl (by omega))
+    intro t ht he
+    simp only [Finset.mem_Icc] at ht he
+    apply term_zero
+    exact lt_of_lt_of_le h (Nat.pow_le_pow_right (by decide) (by omega))
+
+private theorem term_add {k t : ℕ} (ht : t ≤ k) (x : ℕ) :
+    term (2^k+x) t = term (2^k) t + term x t := by
+  simp only [term, Nat.add_div_of_dvd_right (pow_dvd_pow 2 ht), Nat.cast_add, mul_add]
+
+theorem coeff_zero : gfCoeff 0 = 1 := by simp [gfCoeff]
+
+theorem coeff_add {k x : ℕ} (hx : x < 2^k) :
+    gfCoeff (2^k+x) = gfCoeff (2^k)+gfCoeff x-1 := by
+  have hp := Nat.two_pow_pos k
+  have h : 2^k+x < 2^(k+1) := by rw [pow_succ]; omega
+  rw [trunc _ k h, trunc _ k (by rw [pow_succ]; omega), trunc _ k (by rw [pow_succ]; omega)]
+  have he : ∑ t ∈ Finset.Icc 1 k, term (2^k+x) t =
+      (∑ t ∈ Finset.Icc 1 k, term (2^k) t) + ∑ t ∈ Finset.Icc 1 k, term x t := by
+    rw [← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun t ht => term_add (Finset.mem_Icc.mp ht).2 _
+  rw [he, Nat.cast_add]; ring
+
+private theorem power_rec (k : ℕ) :
+    gfCoeff (2^(k+1)) = 2*gfCoeff (2^k)-1+(g (k+2)-g (k+1)) := by
+  have hp := Nat.two_pow_pos k
+  have hpp := Nat.two_pow_pos (k+1)
+  rw [trunc _ (k+1) (by rw [pow_succ 2 (k+1)]; omega),
+    trunc _ k (by rw [pow_succ]; omega)]
+  have hI : Finset.Icc 1 (k+1) = insert (k+1) (Finset.Icc 1 k) := by
+    ext t; simp only [Finset.mem_Icc, Finset.mem_insert]; omega
+  rw [hI, Finset.sum_insert (by simp)]
+  have he : ∑ t ∈ Finset.Icc 1 k, term (2^(k+1)) t =
+      2*(∑ t ∈ Finset.Icc 1 k, term (2^k) t) := by
+    rw [Finset.mul_sum]
+    apply Finset.sum_congr rfl
+    intro t ht
+    rw [pow_succ, Nat.mul_two, term_add (Finset.mem_Icc.mp ht).2]
+    ring
+  rw [he]
+  have top : term (2^(k+1)) (k+1) = g (k+2)-g (k+1) := by simp [term, hpp]
+  rw [top, pow_succ, Nat.cast_mul]; norm_num; ring
+
+private theorem diff_rec (k : ℕ) :
+    g (k+4)-g (k+3) = 4*(g (k+3)-g (k+2))+5 := by
+  induction k with
+  | zero => norm_num [g]
+  | succ k ih =>
+    change g (k+5)-g (k+4) = 4*(g (k+4)-g (k+3))+5
+    rw [g]; linarith
+
+private theorem diff_value (k : ℕ) :
+    3*(g (k+3)-g (k+2)) = 5*((4:ℤ)^(k+1)-1) := by
+  induction k with
+  | zero => norm_num [g]
+  | succ k ih =>
+    change 3*(g (k+4)-g (k+3)) = 5*((4:ℤ)^((k+1)+1)-1)
+    rw [diff_rec, pow_succ _ (k+1)]; linarith
+
+private theorem value (k : ℕ) :
+    3*gfCoeff (2^(k+1)) = 10*(4:ℤ)^k+8 := by
+  induction k with
+  | zero =>
+    have he1 : gfCoeff 1 = 3 := by norm_num [gfCoeff, g]
+    rw [power_rec]; norm_num [he1, g]
+  | succ k ih =>
+    rw [power_rec, pow_succ (4:ℤ)]
+    have hd := diff_value k
+    rw [pow_succ (4:ℤ)] at hd
+    linarith
+
+private theorem geom (k : ℕ) :
+    3*(∑ j ∈ Finset.range k, (4:ℕ)^j)+1 = 4^k := by
+  induction k with
+  | zero => simp
+  | succ k ih => rw [Finset.sum_range_succ, pow_succ]; omega
+
+theorem coeff_pow (k : ℕ) : gfCoeff (2^k) =
+    1+((2^(2*k)+1-2*(∑ j ∈ Finset.range (k-1),4^j) : ℕ) : ℤ) := by
+  cases k with
+  | zero => norm_num [gfCoeff, g]
+  | succ k =>
+    simp only [Nat.add_sub_cancel, pow_mul, show 2^2=4 by decide]
+    have hg := geom k
+    have hg' : 2*(∑ j ∈ Finset.range k, (4:ℕ)^j) ≤ 4^(k+1)+1 := by rw [pow_succ]; omega
+    rw [Nat.cast_sub hg', Nat.cast_add, Nat.cast_mul, Nat.cast_pow]
+    have hv := value k
+    have hi : (3:ℤ)*((∑ j ∈ Finset.range k, (4:ℕ)^j):ℕ)+1 = (4:ℤ)^k := by
+      exact_mod_cast hg
+    norm_num only [Nat.cast_ofNat, Nat.cast_one] at *
+    rw [pow_succ (4:ℤ)]
+    linarith
+
+end XorCoeff
+
+namespace XorWalk
+open OMA.S_oeis_a340497
+
+/-- The conjectured first index holds for every natural number. -/
+theorem first_all (m : ℕ) : ∃ t, FirstAt m t ∧ ((t+1:ℕ):ℤ) = gfCoeff m := by
+  induction m using Nat.strong_induction_on with
+  | h m ih =>
+    by_cases hm : m=0
+    · subst m
+      refine ⟨0, ⟨rfl, by simp⟩, ?_⟩
+      rw [XorCoeff.coeff_zero]
+      rfl
+    let k := m.log2
+    have bounds := (Nat.log2_eq_iff hm).mp (show m.log2=k from rfl)
+    rw [pow_succ] at bounds
+    let r := m-2^k
+    have pos := Nat.two_pow_pos k
+    have split : m = 2^k+r := by dsimp [r]; omega
+    have small : r<2^k := by omega
+    have less : r < m := by omega
+    obtain ⟨t,ht,co⟩ := ih r less
+    have hfirst := shift_first (block_quota k) (quota_zero k) small ht
+    refine ⟨total (2^k) (quota k)+1+t, by rw [split]; exact hfirst, ?_⟩
+    have hp := XorCoeff.coeff_pow k
+    rw [← block_time] at hp
+    rw [split, XorCoeff.coeff_add small, ← co, hp]
+    push_cast
+    ring
+
+end XorWalk
+
+theorem OMA.solution : type_of% @OMA.S_oeis_a340497.main := by
+  intro n
+  obtain ⟨t,ht,co⟩ := XorWalk.first_all (2*n)
+  refine ⟨t+1, by omega, (XorWalk.agree t).trans ht.1, ?_,co⟩
+  intro j hj lt
+  obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j≠0)
+  rw [XorWalk.agree]
+  exact ht.2 i (by omega)
