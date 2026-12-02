@@ -24,6 +24,13 @@ then the XOR translate of the original walk up to the next exit.
 Counting the unused edges gives the first index of L. Translation gives
 the first index of L+x for x<L. The proposed generating-function
 coefficients satisfy the same identities, including the one-based offset.
+
+Further questions from the A340488 source are addressed by zero_most and
+zero_leads_on_visit (Sloane's frequency conjecture), density (the lower
+bound for every value in the first 4^k terms), and periodic_delays
+(Sigrist's periodicity conjecture for successive visits). The latter follows
+because every small integer has already received enough visits in a sufficiently
+large block before the walk enters its translated copy.
 -/
 
 namespace XorMasks
@@ -722,6 +729,256 @@ theorem coeff_pow (k : ℕ) : gfCoeff (2^k) =
     linarith
 
 end XorCoeff
+
+namespace XorWalk
+
+theorem time_large (k : ℕ) : 2^k ≤ total (2^k) (quota k) := by
+  have h := total_mono (c:=fun _ => 1) (d:=quota k)
+    (fun x (hx:x<2^k) => (block_quota k).pos x hx)
+  simpa [total] using h
+
+theorem incoming_bound {L m : ℕ} {c : ℕ → ℕ} (h : ∀ x<L, c x ≤ m) (y : ℕ) :
+    (incoming L c y).card ≤ m := by
+  calc
+    _ ≤ (Finset.range m).card := by
+      apply Finset.card_le_card_of_injOn (fun z => z^^^y)
+      · intro x hx
+        obtain ⟨xl,xd⟩ := (in_iff _ _ _ _).mp hx
+        exact Finset.mem_range.mpr (lt_of_lt_of_le xd (h x xl))
+      · intro x hx z hz eq
+        have back := congrArg (fun a => a^^^y) eq
+        simpa only [Nat.xor_assoc,Nat.xor_self,Nat.xor_zero] using back
+    _ = _ := Finset.card_range m
+
+/-- At every time, zero has been visited at least as often as any other value. -/
+theorem zero_most (t x : ℕ) : (walk t).count x ≤ (walk t).count 0 := by
+  induction t generalizing x with
+  | zero => exact le_rfl
+  | succ t ih =>
+    let k := t
+    have tm : t ≤ total (2^k) (quota k) :=
+      le_trans (Nat.lt_two_pow_self (n:=t)).le (time_large k)
+    have a := (before_end (block_quota k) t tm).1
+    change bump (walk t).count (walk t).pos x ≤ bump (walk t).count (walk t).pos 0
+    unfold bump
+    by_cases cz : (walk t).pos=0
+    · rw [cz,mark_self]
+      by_cases xz : x=0
+      · subst x; exact le_rfl
+      · rw [mark_ne (Ne.symm xz)]; have := ih x; omega
+    · rw [mark_ne cz]
+      by_cases cx : (walk t).pos=x
+      · subst x
+        have h := a.balance _ a.inside
+        rw [mark_self,mark_ne (Ne.symm cz)] at h
+        have bound := incoming_bound (L:=2^k) (c:=(walk t).count)
+          (fun z _ => ih z) (walk t).pos
+        rw [mark_self]
+        omega
+      · rw [mark_ne cx]; exact Nat.add_le_add_right (ih x) _
+
+/-- When zero's counter first increases to the next value, all other counters are strictly below it. -/
+theorem zero_leads_on_visit {t x : ℕ} (hit : (walk t).pos=0) (nz : x≠0) :
+    (walk (t+1)).count x < (walk (t+1)).count 0 := by
+  change bump (walk t).count (walk t).pos x < bump (walk t).count (walk t).pos 0
+  simp only [bump,hit,mark_ne (Ne.symm nz),mark_self,Nat.add_zero]
+  exact Nat.lt_succ_of_le (zero_most t x)
+
+end XorWalk
+
+namespace XorWalk
+
+theorem quarter_hole (k x : ℕ) (hx : x < 2^(k+2)) : XorMasks.hole (k+2) x ≤ 2^k := by
+  let m := XorMasks.mid (k+2) x
+  change (if m=0 then 0 else 2^m.log2) ≤ 2^k
+  split_ifs with hz
+  · exact Nat.zero_le _
+  · have h : m < 2^(k+1) := by
+      dsimp [m,XorMasks.mid]
+      rw [pow_succ _ (k+1)] at hx ⊢
+      omega
+    have low := (Nat.log2_lt hz).mpr h
+    exact Nat.pow_le_pow_right (by decide) (by omega)
+
+theorem min_visits (k x : ℕ) (hx : x < 2^k) : 3*2^k ≤ 4*quota k x := by
+  match k with
+  | 0 =>
+    have z : x=0 := by simpa using hx
+    simp [z,quota]
+  | 1 =>
+    have z : x=0 ∨ x=1 := by norm_num at hx; omega
+    obtain rfl|rfl := z <;> decide
+  | k+2 =>
+    have h := quarter_hole k x hx
+    dsimp [quota]
+    rw [show 2^(k+2) = 4*2^k by rw [pow_add]; ring]
+    omega
+
+theorem counts_mono (x : ℕ) : Monotone (fun t => (walk t).count x) := by
+  apply monotone_nat_of_le_succ
+  intro t
+  change (walk t).count x ≤ (walk t).count x + mark (walk t).pos x
+  omega
+
+/-- The first 4^k cursor positions include at least three quarters of 2^k
+copies of every integer below 2^k. -/
+theorem density (k x : ℕ) (hx : x<2^k) : 3*2^k ≤ 4*(walk (4^k)).count x := by
+  have top : total (2^k) (quota k) ≤ 4^k := by
+    have h := total_mono (d:=fun _ => 2^k) (block_quota k).max
+    have eq : total (2^k) (fun _ => 2^k) = 4^k := by
+      simp only [total,Finset.sum_const,Finset.card_range,nsmul_eq_mul]
+      change (2:ℕ)^k*2^k=4^k
+      rw [←pow_add,←two_mul,pow_mul]
+      rfl
+    exact h.trans_eq eq
+  have h := counts_mono x top
+  dsimp only at h
+  rw [(at_end (block_quota k)).2 x hx] at h
+  have := min_visits k x hx
+  omega
+
+end XorWalk
+
+namespace XorWalk
+
+def IsVisit (x r t : ℕ) : Prop := (walk t).pos=x ∧ (walk t).count x=r
+
+theorem earlier_visit {x r : ℕ} (t : ℕ) (h : r < (walk t).count x) :
+    ∃ i<t, IsVisit x r i := by
+  induction t with
+  | zero => simp [walk] at h
+  | succ t ih =>
+    change r < (walk t).count x + mark (walk t).pos x at h
+    by_cases h' : r < (walk t).count x
+    · obtain ⟨i,hi,v⟩ := ih h'; exact ⟨i,by omega,v⟩
+    · by_cases hit : (walk t).pos=x
+      · rw [hit,mark_self] at h
+        exact ⟨t,by omega,hit,by omega⟩
+      · rw [mark_ne hit] at h; omega
+
+theorem distinct_times {x r t u : ℕ} (a : IsVisit x r t) (b : IsVisit x r u) : t=u := by
+  have impossible {t u : ℕ} (a : IsVisit x r t) (b : IsVisit x r u) (lt : t<u) : False := by
+    have h := counts_mono x (show t+1 ≤ u by omega)
+    change (walk t).count x + mark (walk t).pos x ≤ (walk u).count x at h
+    rw [a.1,mark_self,a.2,b.2] at h
+    omega
+  rcases lt_trichotomy t u with h|h|h
+  · exact False.elim (impossible a b h)
+  · exact h
+  · exact False.elim (impossible b a h)
+
+theorem exists_visit (x r : ℕ) : ∃ t, IsVisit x r t := by
+  let k := x + 2*(r+1)
+  have h := Nat.lt_two_pow_self (n:=k)
+  have hx : x<2^k := by dsimp [k] at h ⊢; omega
+  have low := min_visits k x hx
+  have available : r < (walk (total (2^k) (quota k))).count x := by
+    rw [(at_end (block_quota k)).2 x hx]
+    dsimp [k] at h low
+    dsimp [k]
+    omega
+  obtain ⟨t,_,w⟩ := earlier_visit _ available
+  exact ⟨t,w⟩
+
+noncomputable def visit (x r : ℕ) : ℕ := Classical.choose (exists_visit x r)
+
+theorem visit_spec (x r : ℕ) : IsVisit x r (visit x r) := Classical.choose_spec (exists_visit x r)
+
+theorem lift_visit {k x r : ℕ} (hx : x<2^k) (hr : 2*(r+1) ≤ 2^k) :
+    visit (2^k+x) r = total (2^k) (quota k)+1+visit x r := by
+  apply distinct_times (visit_spec _ _)
+  have low := min_visits k x hx
+  have available : r < (walk (total (2^k) (quota k))).count x := by
+    rw [(at_end (block_quota k)).2 x hx]; omega
+  obtain ⟨t,ht,w⟩ := earlier_visit _ available
+  have eq := distinct_times (visit_spec x r) w
+  have v := visit_spec x r
+  have sh := shifted (block_quota k) (quota_zero k) (visit x r) (by omega)
+  constructor
+  · rw [sh.1,v.1,set_high hx]
+  · rw [← set_high hx,sh.2 _ hx,v.2]
+
+noncomputable def lag (x r : ℕ) : ℕ := visit x r - visit x 0
+
+theorem lag_mod (r k : ℕ) (hr : 2*(r+1) ≤ 2^k) (x : ℕ) :
+    lag x r = lag (x % 2^k) r := by
+  induction x using Nat.strong_induction_on with
+  | h x ih =>
+    by_cases small : x<2^k
+    · rw [Nat.mod_eq_of_lt small]
+    have nz : x≠0 := by have := Nat.two_pow_pos k; omega
+    let e := x.log2
+    have b := (Nat.log2_eq_iff nz).mp (show x.log2=e from rfl)
+    rw [pow_succ] at b
+    have ke : k≤e := by
+      by_contra! lt
+      have h' := (Nat.log2_lt nz).mp (show x.log2<k from lt)
+      omega
+    have lePow : 2^k ≤ 2^e := Nat.pow_le_pow_right (by decide) ke
+    let y := x-2^e
+    have split : x=2^e+y := by dsimp [y]; omega
+    have ey : y<2^e := by omega
+    have yx : y < x := by have := Nat.two_pow_pos e; omega
+    have hr' : 2*(r+1) ≤ 2^e := by omega
+    have h0 : 2*(0+1) ≤ 2^e := by omega
+    have reduced : lag x r = lag y r := by
+      unfold lag; rw [split,lift_visit ey hr',lift_visit ey h0]
+      omega
+    have dvd : 2^k ∣ (2:ℕ)^e := pow_dvd_pow _ ke
+    have modEq : x % 2^k = y % 2^k := by
+      rw [split,Nat.add_mod, Nat.mod_eq_zero_of_dvd dvd, Nat.zero_add, Nat.mod_mod]
+    rw [reduced,ih y yx,modEq]
+
+/-- The delay between the first and (r+1)-th visit has a power-of-two period. -/
+theorem periodic_delays (r : ℕ) : ∃ k : ℕ, ∀ x : ℕ, lag (x + 2^k) r = lag x r := by
+  let k := 2*(r+1)
+  have h : 2*(r+1) ≤ 2^k := (Nat.lt_two_pow_self (n:=k)).le
+  refine ⟨k,fun x => ?_⟩
+  rw [lag_mod r k h (x+2^k),Nat.add_mod_right,←lag_mod r k h x]
+
+end XorWalk
+
+namespace XorWalk
+open OMA.S_oeis_a340497
+
+theorem source_counts (t a : ℕ) : (xPrefix t).count a = (walk t).count a := by
+  rw [←history_count]
+  cases t with
+  | zero => rfl
+  | succ t => rw [agree_list]; rfl
+
+theorem source_zero_most (t a : ℕ) :
+    (xPrefix t).count a ≤ (xPrefix t).count 0 := by
+  simpa only [source_counts] using zero_most t a
+
+theorem source_zero_leads {t a : ℕ} (hit : x (t+1)=0) (nz : a≠0) :
+    (xPrefix (t+1)).count a < (xPrefix (t+1)).count 0 := by
+  rw [agree] at hit
+  simpa only [source_counts] using zero_leads_on_visit hit nz
+
+theorem source_density (k a : ℕ) (ha : a<2^k) :
+    3*2^k ≤ 4*(xPrefix (4^k)).count a := by
+  rw [source_counts]
+  exact density k a ha
+
+/-- One-based position of the (r+1)-st occurrence of a; r counts prior visits. -/
+noncomputable def visitIndex (a r : ℕ) := visit a r + 1
+
+theorem source_visit (a r : ℕ) :
+    1 ≤ visitIndex a r ∧ x (visitIndex a r)=a ∧
+      (xPrefix (visitIndex a r - 1)).count a=r := by
+  obtain ⟨hit,ct⟩ := visit_spec a r
+  unfold visitIndex
+  rw [agree, Nat.add_sub_cancel, source_counts]
+  exact ⟨by omega,hit,ct⟩
+
+theorem source_periodic_delays (r : ℕ) : ∃ k : ℕ, ∀ a : ℕ,
+    visitIndex (a+2^k) r - visitIndex (a+2^k) 0 = visitIndex a r - visitIndex a 0 := by
+  obtain ⟨k,h⟩ := periodic_delays r
+  refine ⟨k, fun a => ?_⟩
+  simpa only [visitIndex,Nat.add_sub_add_right,lag] using h a
+
+end XorWalk
 
 namespace XorWalk
 open OMA.S_oeis_a340497
