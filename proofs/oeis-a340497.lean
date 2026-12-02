@@ -7,6 +7,13 @@ We prove the 2021 generating-function conjecture for A340494 at every
 index. Its restriction to the even integers is the registered A340497
 problem. The formal problem statement is due to @rantech-za (PR #115031).
 
+An earlier proof for the powers of two appears in Left to Solve PR #175635
+(https://github.com/lefttosolve2/open-math-agents/pull/175635), with its
+A340498 research plan recorded by @saberwatchmanga. It gives the same
+dyadic departure quotas and their balance. The present development reaches
+the full coefficient formula using translation of the previously unvisited
+upper half, a binary recursion and an exact link to the sequence definition.
+
 For L = 2^k, the walk stays in [0,L) until it has used exactly
 L - hole(k,x) steps out of each x. Those directed edges form a balanced
 graph. At each nonzero vertex, the last edge leads to a lower rank.
