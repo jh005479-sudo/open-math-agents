@@ -1011,6 +1011,244 @@ theorem first_all (m : ℕ) : ∃ t, FirstAt m t ∧ ((t+1:ℕ):ℤ) = gfCoeff m
 
 end XorWalk
 
+/-!
+## First indices and repeated blocks in the suffix-XOR sequence
+
+Rémy Sigrist defined A336033 by counting all preceding blocks ending
+immediately before the current term whose XOR is zero. Its identification
+with the departure counts of A340488 is due to @Squee451, who supplied
+the telescoping proof in Left to Solve PR #33992. We give that bridge
+explicitly to fix the indices, and then use dominance of the visits to
+zero to identify each first appearance in A336033. This proves the
+power-of-two spacing in A336190 and the repeated-block assertion in
+A336033. The correspondence with A340488 is proved in both directions.
+Sources: https://oeis.org/A336190 and https://oeis.org/A336033 .
+-/
+
+namespace XorWalk
+
+/-- Zero-based term of the sequence that counts zero-XOR suffixes. -/
+def weight (t : ℕ) := (walk t).count (walk t).pos
+
+/-- XOR of the length-len block starting at index i. -/
+def segXor (v : ℕ → ℕ) (i : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | len+1 => segXor v i len ^^^ v (i+len)
+
+theorem telescope (i len : ℕ) :
+    segXor weight i len = (walk i).pos ^^^ (walk (i+len)).pos := by
+  induction len with
+  | zero => simp [segXor]
+  | succ n ih =>
+    rw [segXor, ih, Nat.xor_assoc]
+    rfl
+
+private theorem cursor_counts (t x : ℕ) :
+    ((Finset.range t).filter fun i => (walk i).pos = x).card = (walk t).count x := by
+  induction t with
+  | zero => simp [walk]
+  | succ t ih =>
+    change _ = (walk t).count x + mark (walk t).pos x
+    rw [Finset.range_add_one,Finset.filter_insert]
+    split <;> rename_i h
+    · rw [Finset.card_insert_of_notMem,ih, h,mark_self]
+      simp only [Finset.mem_filter,Finset.mem_range,lt_self_iff_false,false_and,not_false_eq_true]
+    · simpa only [mark_ne h, Nat.add_zero] using ih
+
+/-- The defining recursion of OEIS A336033, in zero-based coordinates. -/
+def SuffixCounts (v : ℕ → ℕ) : Prop :=
+  ∀ t, v t = ((Finset.range t).filter fun i => segXor v i (t-i) = 0).card
+
+theorem weight_suffix_counts : SuffixCounts weight := by
+  intro t
+  rw [weight, ←cursor_counts]
+  congr 1
+  apply Finset.filter_congr
+  intro i hi
+  have le := (Finset.mem_range.mp hi).le
+  rw [telescope, Nat.add_sub_of_le le, Nat.xor_eq_zero_iff]
+  
+private theorem seg_congr {u v : ℕ → ℕ} (i len : ℕ) (eqv : ∀ j < i+len, u j = v j) :
+    segXor u i len = segXor v i len := by
+  induction len with
+  | zero => rfl
+  | succ l ih =>
+    rw [segXor, segXor, ih (fun j hj => eqv j (by omega)), eqv (i+l) (by omega)]
+
+theorem unique_suffix_counts {v : ℕ → ℕ} (hv : SuffixCounts v) (t : ℕ) : v t = weight t := by
+  induction t using Nat.strong_induction_on with
+  | h t ih =>
+    rw [hv,weight_suffix_counts]
+    congr 1
+    apply Finset.filter_congr
+    intro i hi
+    have le := (Finset.mem_range.mp hi).le
+    rw [seg_congr i (t-i) (fun j hj => ih j (by omega))]
+
+/-- The first term of value r occurs exactly when the cursor visits zero
+for the (r+1)-st time. All preceding terms are strictly smaller. -/
+theorem first_weight (r : ℕ) :
+    weight (visit 0 r) = r ∧ ∀ i < visit 0 r, weight i < r := by
+  obtain ⟨hit,count⟩ := visit_spec 0 r
+  refine ⟨by simpa only [weight,hit] using count, ?_⟩
+  intro i hi
+  have z := zero_most (i+1) (walk i).pos
+  change (walk i).count (walk i).pos + mark (walk i).pos (walk i).pos ≤
+    (walk (i+1)).count 0 at z
+  rw [mark_self] at z
+  have mono := counts_mono 0 (show i+1 ≤ visit 0 r by omega)
+  change (walk (i+1)).count 0 ≤ (walk (visit 0 r)).count 0 at mono
+  rw [count] at mono
+  unfold weight
+  omega
+
+theorem return_pow (k : ℕ) : visitIndex 0 (2^k) = total (2^k) (quota k)+1 := by
+  apply congrArg (· + 1)
+  apply distinct_times (visit_spec _ _)
+  obtain ⟨pos, ct⟩ := at_end (block_quota k)
+  exact ⟨pos,(ct 0 (Nat.two_pow_pos k)).trans (quota_zero k)⟩
+
+private theorem geom4 (k : ℕ) :
+    3*(∑ j ∈ Finset.range k, (4:ℕ)^j)+1 = 4^k := by
+  induction k with
+  | zero => simp
+  | succ k ih => rw [Finset.sum_range_succ,pow_succ]; omega
+
+/-- The conjectured spacing between first indices for successive powers of two. -/
+theorem first_index_pow_step (k : ℕ) :
+    visitIndex 0 (2^(k+2)) = visitIndex 0 (2^(k+1)) + 10*4^k := by
+  rw [return_pow,return_pow,block_time,block_time]
+  have pow4 (j : ℕ) : 2^(2*j) = 4^j := by rw [pow_mul]; rfl
+  rw [pow4,pow4]
+  simp only [Nat.add_one_sub_one,show k+2-1 = k+1 by omega,
+    Finset.sum_range_succ, pow_succ]
+  have h := geom4 k
+  omega
+
+
+/-- For any sequence with the zero-XOR suffix recursion starting at index 1,
+the first indices of values are exactly the indices of zeros in A340488. -/
+theorem first_indices_eq_zeros (a : ℕ → ℕ) (ha : SuffixCounts (fun t => a (t+1))) (r : ℕ) :
+    a (visitIndex 0 r) = r ∧ (∀ j, 0 < j → j < visitIndex 0 r → a j < r) ∧
+    OMA.S_oeis_a340497.x (visitIndex 0 r) = 0 := by
+  have fw := first_weight r
+  refine ⟨(unique_suffix_counts ha (visit 0 r)).trans fw.1, ?_, (source_visit 0 r).2.1⟩
+  intro j pos lt
+  obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
+  unfold visitIndex at lt
+  exact (unique_suffix_counts ha i) ▸ fw.2 i (by omega)
+
+/-- For every positive k, the least index for 2^(k+1) exceeds that for 2^k
+by exactly 10 * 4^(k-1), the asserted formula in OEIS A336190. -/
+theorem source_first_index_recurrence (a first : ℕ → ℕ)
+    (ha : SuffixCounts (fun t => a (t+1)))
+    (hf : ∀ r, 0 < first r ∧ a (first r) = r ∧ ∀ j, 0 < j → j < first r → a j ≠ r)
+    (k : ℕ) (hk : 0 < k) :
+    first (2^(k+1)) = first (2^k) + 10*4^(k-1) := by
+  have he (r : ℕ) : first r = visitIndex 0 r := by
+    obtain ⟨hpos, atf, lt⟩ := hf r
+    obtain ⟨atv, before, _⟩ := first_indices_eq_zeros a ha r
+    rcases lt_trichotomy (first r) (visitIndex 0 r) with h|h|h
+    · have := before _ hpos h
+      omega
+    · exact h
+    · exact False.elim (lt _ (by simp [visitIndex]) h atv)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : k ≠ 0)
+  simpa only [he, Nat.add_one_sub_one] using first_index_pow_step k
+
+theorem shifted_weight (k j : ℕ) (hj : j ≤ total (2^k) (quota k)) :
+    weight (total (2^k) (quota k)+1+j) = weight j := by
+  obtain ⟨pos,ct⟩ := shifted (block_quota k) (quota_zero k) j hj
+  unfold weight
+  rw [pos,ct _ (before_end (block_quota k) j hj).1.inside]
+
+theorem zero_count_second (k j : ℕ) (hj : j ≤ total (2^k) (quota k)+1) :
+    (walk (total (2^k) (quota k)+1+j)).count 0 = 2^k+1 := by
+  induction j with
+  | zero =>
+    obtain ⟨pos,ct⟩ := at_end (block_quota k)
+    change (walk (total (2^k) (quota k))).count 0 + mark (walk (total (2^k) (quota k))).pos 0 = _
+    rw [pos,mark_self,ct 0 (Nat.two_pow_pos k),quota_zero]
+  | succ j ih =>
+    have le : j ≤ total (2^k) (quota k) := by omega
+    have pos := (shifted (block_quota k) (quota_zero k) j le).1
+    rw [set_high (before_end (block_quota k) j le).1.inside] at pos
+    have hp := Nat.two_pow_pos k
+    change (walk (total (2^k) (quota k)+1+j)).count 0 +
+      mark (walk (total (2^k) (quota k)+1+j)).pos 0 = _
+    rw [ih (by omega),mark_ne (by omega),Nat.add_zero]
+
+theorem doubled_endpoint (k : ℕ) :
+    weight (2*(total (2^k) (quota k)+1)) = 2^k+1 := by
+  let t := total (2^k) (quota k)
+  have shift := (shifted (block_quota k) (quota_zero k) t (le_refl _)).1
+  have hit : (walk t).pos = 0 := (at_end (block_quota k)).1
+  rw [hit,Nat.xor_zero] at shift
+  have last : weight (t+1+t) = 2^k := by
+    rw [shifted_weight k t (le_refl _)]
+    unfold weight
+    exact hit ▸ ((at_end (block_quota k)).2 0 (Nat.two_pow_pos k)).trans (quota_zero k)
+  have back : (walk (t+1+t+1)).pos = 0 := by
+    change (walk (t+1+t)).pos ^^^ weight (t+1+t) = 0
+    rw [shift,last,Nat.xor_self]
+  change weight (2*(t+1)) = _
+  rw [show 2*(t+1) = t+1+t+1 by omega,weight,back]
+  exact zero_count_second k (t+1) (le_refl _)
+
+
+/-- The full self-copy assertion of A336033: at the first occurrence m of
+a power of two, the next m terms repeat the first m, and the following
+term is one larger than the power just reached. All displayed indices
+are one-based, as in the sequence entry. -/
+theorem source_repeated_block (a : ℕ → ℕ) (ha : SuffixCounts (fun t => a (t+1)))
+    (m k : ℕ) (hm : 0 < m) (atM : a m = 2^k)
+    (first : ∀ j, 0 < j → j < m → a j ≠ 2^k) :
+    (∀ i, 1 ≤ i → i ≤ m → a (m+i) = a i) ∧ a (2*m+1) = 1+a m := by
+  let t := total (2^k) (quota k)
+  obtain ⟨atv,before,_⟩ := first_indices_eq_zeros a ha (2^k)
+  have firstPos : visitIndex 0 (2^k) = t+1 := return_pow k
+  rw [firstPos] at atv before
+  have he : m = t+1 := by
+    rcases lt_trichotomy m (t+1) with h|h|h
+    · have := before m hm h
+      omega
+    · exact h
+    · exact False.elim (first _ (by omega) h atv)
+  subst m
+  constructor
+  · intro i hi hle
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : i ≠ 0)
+    rw [show t+1+(j+1) = (t+1+j)+1 by omega,unique_suffix_counts ha, unique_suffix_counts ha]
+    exact shifted_weight k j (by omega)
+  · rw [unique_suffix_counts ha (2*(t+1)), atM, doubled_endpoint k, Nat.add_comm]
+
+/-- Every positive-index zero of A340488 is the first appearance of the
+corresponding value of A336033, and conversely. -/
+theorem source_zero_iff_first (a : ℕ → ℕ) (ha : SuffixCounts (fun t => a (t+1)))
+    (t : ℕ) :
+    OMA.S_oeis_a340497.x (t+1) = 0 ↔
+      ∀ i < t, a (i+1) ≠ a (t+1) := by
+  rw [agree]
+  have fw := first_weight (weight t)
+  constructor
+  · intro pos i lt eqv
+    have same : visit 0 (weight t) = t := distinct_times (visit_spec _ _) ⟨pos,by simp [weight,pos]⟩
+    rw [same] at fw
+    rw [unique_suffix_counts ha,unique_suffix_counts ha] at eqv
+    exact (Nat.ne_of_lt (fw.2 i lt)) eqv
+  · intro first
+    have same : visit 0 (weight t) = t := by
+      rcases lt_trichotomy (visit 0 (weight t)) t with h|h|h
+      · apply False.elim (first _ h _)
+        simpa only [unique_suffix_counts ha] using fw.1
+      · exact h
+      · exact False.elim ((Nat.lt_irrefl _) (fw.2 t h))
+    have pos := (visit_spec 0 (weight t)).1
+    rw [same] at pos
+    exact pos
+
+end XorWalk
+
 theorem OMA.solution : type_of% @OMA.S_oeis_a340497.main := by
   intro n
   obtain ⟨t,ht,co⟩ := XorWalk.first_all (2*n)
