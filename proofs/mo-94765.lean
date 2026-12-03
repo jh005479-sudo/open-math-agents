@@ -3148,6 +3148,98 @@ theorem family_tail_check (g : Band) (valid : g.tree.All (fun q => q.Valid g.low
   rw [←flag] at proof
   simpa only [eq] using proof
 
+
+def coords : ClassTree → List ℕ
+  | .leaf _ => []
+  | .node q a b => 600/(q.scale*q.t) :: 600/(q.scale*(q.t+1)) :: (coords a ++ coords b)
+
+def sameSlot (ds : List ℕ) (x y : ℕ) : Bool := ds.all fun d => x/d == y/d
+
+theorem branch_same {x y : ℕ} (q : Query)
+    (h₁ : x/(600/(q.scale*q.t)) = y/(600/(q.scale*q.t)))
+    (h₂ : x/(600/(q.scale*(q.t+1))) = y/(600/(q.scale*(q.t+1))))
+    (r : Rays) (ones f : ℕ) (right : Bool) :
+    packedBranch r ones f x q right = packedBranch r ones f y q right := by
+  cases q with
+  | mk scale t measure bound =>
+    cases measure <;> simp_all [packedBranch,rowSlice,modelCost,modelExact,rowLow,rowSpan,sampleBlock]
+
+theorem same_run (r : Rays) (ones f x y : ℕ) (need : Bool) (tree : ClassTree)
+    (h : ∀ d ∈ coords tree, x/d = y/d) (live : ℕ) :
+    runWords r ones f x need tree live = runWords r ones f y need tree live := by
+  induction tree generalizing live with
+  | leaf l => rfl
+  | node q a b ia ib =>
+    have eq := branch_same q (h _ (by simp [coords])) (h _ (by simp [coords])) r ones f
+    simp only [runWords, eq]
+    rw [ia (fun d hd => h d (by simp [coords,hd])),ib (fun d hd => h d (by simp [coords,hd]))]
+
+/-- Consecutive inputs with identical tested quotients have the same verdict. -/
+def allSlots {α : Type} (same : α → α → Bool) (valid : α → Bool) : Option α → List α → Bool
+  | _, [] => true
+  | last, x::xs =>
+    ((last.any (same x)) || valid x) && allSlots same valid (some x) xs
+
+theorem allSlots_sound {α : Type} (same : α → α → Bool) (valid : α → Bool)
+    (rel : ∀ x y, same x y = true → valid x = valid y) (last : Option α) (xs : List α)
+    (prior : ∀ x ∈ last, valid x = true) (pass : allSlots same valid last xs = true) :
+    ∀ x ∈ xs, valid x = true := by
+  induction xs generalizing last with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [allSlots,Bool.and_eq_true,Bool.or_eq_true] at pass
+    obtain ⟨hx,ht⟩ := pass
+    have good : valid x = true := by
+      rcases hx with hx | hx
+      · cases last with
+        | none => simp at hx
+        | some l =>
+          have eq : same x l = true := by simpa using hx
+          rw [rel x l eq];exact prior l rfl
+      · exact hx
+    intro z hz
+    rcases List.mem_cons.mp hz with rfl | hz
+    · exact good
+    · exact ih (some x) (by simpa using good) ht _ hz
+
+def gridCells (g : Band) (family : ℕ) : List (Bool × ℕ) :=
+  (List.range (g.high+1)).flatMap fun sector =>
+    if g.kind=1 ∧ sector<10 then [] else
+      sectorOffsets.map fun off => (isUpper g sector (familyTail family 0),sector*60+off)
+
+def cellCheck (g : Band) (family ones : ℕ) (r : Rays) (ds : List ℕ) : Bool :=
+  allSlots (fun a b => a.1 == b.1 && sameSlot ds a.2 b.2)
+    (fun v => runWords r ones family v.2 v.1 g.tree (fullLanes ones)) none (gridCells g family)
+
+theorem grid_sound (g : Band) (family : ℕ) (ds : List ℕ)
+    (complete : ∀ d ∈ coords g.tree, d ∈ ds)
+    (pass : cellCheck g family (words (tailCount family) (fun _ => 1)) (packedRays g.low family) ds = true) :
+    checkFamily g family = true := by
+  let ones := words (tailCount family) fun _ => 1
+  let r := packedRays g.low family
+  let valid (v : Bool × ℕ) := runWords r ones family v.2 v.1 g.tree (fullLanes ones)
+  let same (a b : Bool × ℕ) := a.1 == b.1 && sameSlot ds a.2 b.2
+  have rel (x y) (h : same x y = true) : valid x = valid y := by
+    simp only [same,Bool.and_eq_true,beq_iff_eq] at h
+    obtain ⟨he,hs⟩ := h
+    have he' : x.1 = y.1 := he
+    dsimp [valid];rw [he']
+    apply same_run
+    intro d hd
+    exact beq_iff_eq.mp ((List.all_eq_true.mp hs) d (complete d hd))
+  have ok := allSlots_sound same valid rel none (gridCells g family) (by simp) pass
+  simp only [checkFamily,List.all_eq_true]
+  intro sector hs
+  split <;> rename_i h
+  · rfl
+  apply List.all_eq_true.mpr
+  intro off ho
+  apply ok (isUpper g sector (familyTail family 0),sector*60+off)
+  apply List.mem_flatMap.mpr
+  refine ⟨sector,hs,?_⟩
+  simp only [if_neg h,List.mem_map]
+  exact ⟨off,ho,rfl⟩
+
 end DecimalSeparation
 
 end
@@ -4909,6 +5001,64 @@ def fixed_89_0 : Band := ⟨89,95,0,
 def fixed_96_0 : Band := ⟨96,99,0,
   (.node ⟨1,5,.minimumGap,(-1)⟩ (.node ⟨1,4,.minimumGap,0⟩ (.leaf 0) (.leaf 2)) (.node ⟨1,2,.minimumGap,(-1)⟩ (.leaf 5) (.leaf 1)))⟩
 
+theorem coordProof_10_0 : ∀ d ∈ coords fixed_10_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_10_0,coords]
+
+theorem coordProof_18_0 : ∀ d ∈ coords fixed_18_0.tree, d ∈ ([10, 12, 100, 120, 300, 600] : List ℕ) := by simp [fixed_18_0,coords]
+
+theorem coordProof_19_0 : ∀ d ∈ coords fixed_19_0.tree, d ∈ ([10, 12, 15, 300, 600] : List ℕ) := by simp [fixed_19_0,coords]
+
+theorem coordProof_20_2 : ∀ d ∈ coords fixed_20_2.tree, d ∈ ([10, 12, 120, 150, 300, 600] : List ℕ) := by simp [fixed_20_2,coords]
+
+theorem coordProof_21_0 : ∀ d ∈ coords fixed_21_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_21_0,coords]
+
+theorem coordProof_24_0 : ∀ d ∈ coords fixed_24_0.tree, d ∈ ([10, 12, 300, 600] : List ℕ) := by simp [fixed_24_0,coords]
+
+theorem coordProof_28_0 : ∀ d ∈ coords fixed_28_0.tree, d ∈ ([10, 12, 100, 120, 300, 600] : List ℕ) := by simp [fixed_28_0,coords]
+
+theorem coordProof_33_0 : ∀ d ∈ coords fixed_33_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_33_0,coords]
+
+theorem coordProof_38_0 : ∀ d ∈ coords fixed_38_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_38_0,coords]
+
+theorem coordProof_39_0 : ∀ d ∈ coords fixed_39_0.tree, d ∈ ([12, 15, 120, 150, 300, 600] : List ℕ) := by simp [fixed_39_0,coords]
+
+theorem coordProof_40_0 : ∀ d ∈ coords fixed_40_0.tree, d ∈ ([10, 12, 200, 300, 600] : List ℕ) := by simp [fixed_40_0,coords]
+
+theorem coordProof_48_0 : ∀ d ∈ coords fixed_48_0.tree, d ∈ ([10, 12, 300, 600] : List ℕ) := by simp [fixed_48_0,coords]
+
+theorem coordProof_49_0 : ∀ d ∈ coords fixed_49_0.tree, d ∈ ([10, 12, 300, 600] : List ℕ) := by simp [fixed_49_0,coords]
+
+theorem coordProof_50_1 : ∀ d ∈ coords fixed_50_1.tree, d ∈ ([10, 12, 120, 150, 200, 300, 600] : List ℕ) := by simp [fixed_50_1,coords]
+
+theorem coordProof_50_2 : ∀ d ∈ coords fixed_50_2.tree, d ∈ ([10, 12, 150, 200, 300, 600] : List ℕ) := by simp [fixed_50_2,coords]
+
+theorem coordProof_58_0 : ∀ d ∈ coords fixed_58_0.tree, d ∈ ([12, 15, 20, 30] : List ℕ) := by simp [fixed_58_0,coords]
+
+theorem coordProof_59_0 : ∀ d ∈ coords fixed_59_0.tree, d ∈ ([12, 15, 20, 30, 120, 150] : List ℕ) := by simp [fixed_59_0,coords]
+
+theorem coordProof_60_0 : ∀ d ∈ coords fixed_60_0.tree, d ∈ ([10, 12, 300, 600] : List ℕ) := by simp [fixed_60_0,coords]
+
+theorem coordProof_75_0 : ∀ d ∈ coords fixed_75_0.tree, d ∈ ([10, 12, 300, 600] : List ℕ) := by simp [fixed_75_0,coords]
+
+theorem coordProof_78_0 : ∀ d ∈ coords fixed_78_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_78_0,coords]
+
+theorem coordProof_79_0 : ∀ d ∈ coords fixed_79_0.tree, d ∈ ([12, 15, 120, 150, 300, 600] : List ℕ) := by simp [fixed_79_0,coords]
+
+theorem coordProof_80_0 : ∀ d ∈ coords fixed_80_0.tree, d ∈ ([10, 12, 200, 300, 600] : List ℕ) := by simp [fixed_80_0,coords]
+
+theorem coordProof_83_0 : ∀ d ∈ coords fixed_83_0.tree, d ∈ ([12, 15, 300, 600] : List ℕ) := by simp [fixed_83_0,coords]
+
+theorem coordProof_85_0 : ∀ d ∈ coords fixed_85_0.tree, d ∈ ([10, 12, 200, 300, 600] : List ℕ) := by simp [fixed_85_0,coords]
+
+theorem coordProof_86_0 : ∀ d ∈ coords fixed_86_0.tree, d ∈ ([10, 12, 30, 60, 300, 600] : List ℕ) := by simp [fixed_86_0,coords]
+
+theorem coordProof_87_0 : ∀ d ∈ coords fixed_87_0.tree, d ∈ ([10, 12, 120, 150, 300, 600] : List ℕ) := by simp [fixed_87_0,coords]
+
+theorem coordProof_88_0 : ∀ d ∈ coords fixed_88_0.tree, d ∈ ([12, 15, 120, 150, 200, 300, 600] : List ℕ) := by simp [fixed_88_0,coords]
+
+theorem coordProof_89_0 : ∀ d ∈ coords fixed_89_0.tree, d ∈ ([12, 15, 150, 200, 300, 600] : List ℕ) := by simp [fixed_89_0,coords]
+
+theorem coordProof_96_0 : ∀ d ∈ coords fixed_96_0.tree, d ∈ ([100, 120, 150, 200, 300] : List ℕ) := by simp [fixed_96_0,coords]
+
 theorem valid_10_0 : (fixed_10_0).tree.All (fun x => x.Valid (fixed_10_0).low) := by
   simp [fixed_10_0,ClassTree.All,Query.Valid,Measure.Within,slotCount,inWindow]
 theorem valid_18_0 : (fixed_18_0).tree.All (fun x => x.Valid (fixed_18_0).low) := by
@@ -5051,19 +5201,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_10_0_0 : checkFamily fixed_10_0 0=true := by decide +kernel
+private theorem family_10_0_0 : checkFamily fixed_10_0 0=true := grid_sound _ _ _ coordProof_10_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_10_0_1 : checkFamily fixed_10_0 1=true := by decide +kernel
+private theorem family_10_0_1 : checkFamily fixed_10_0 1=true := grid_sound _ _ _ coordProof_10_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_10_0_2 : checkFamily fixed_10_0 2=true := by decide +kernel
+private theorem family_10_0_2 : checkFamily fixed_10_0 2=true := grid_sound _ _ _ coordProof_10_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_10_0_3 : checkFamily fixed_10_0 3=true := by decide +kernel
+private theorem family_10_0_3 : checkFamily fixed_10_0 3=true := grid_sound _ _ _ coordProof_10_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_10_0_4 : checkFamily fixed_10_0 4=true := by decide +kernel
+private theorem family_10_0_4 : checkFamily fixed_10_0 4=true := grid_sound _ _ _ coordProof_10_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5088,19 +5238,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_18_0_0 : checkFamily fixed_18_0 0=true := by decide +kernel
+private theorem family_18_0_0 : checkFamily fixed_18_0 0=true := grid_sound _ _ _ coordProof_18_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_18_0_1 : checkFamily fixed_18_0 1=true := by decide +kernel
+private theorem family_18_0_1 : checkFamily fixed_18_0 1=true := grid_sound _ _ _ coordProof_18_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_18_0_2 : checkFamily fixed_18_0 2=true := by decide +kernel
+private theorem family_18_0_2 : checkFamily fixed_18_0 2=true := grid_sound _ _ _ coordProof_18_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_18_0_3 : checkFamily fixed_18_0 3=true := by decide +kernel
+private theorem family_18_0_3 : checkFamily fixed_18_0 3=true := grid_sound _ _ _ coordProof_18_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_18_0_4 : checkFamily fixed_18_0 4=true := by decide +kernel
+private theorem family_18_0_4 : checkFamily fixed_18_0 4=true := grid_sound _ _ _ coordProof_18_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5125,19 +5275,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_19_0_0 : checkFamily fixed_19_0 0=true := by decide +kernel
+private theorem family_19_0_0 : checkFamily fixed_19_0 0=true := grid_sound _ _ _ coordProof_19_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_19_0_1 : checkFamily fixed_19_0 1=true := by decide +kernel
+private theorem family_19_0_1 : checkFamily fixed_19_0 1=true := grid_sound _ _ _ coordProof_19_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_19_0_2 : checkFamily fixed_19_0 2=true := by decide +kernel
+private theorem family_19_0_2 : checkFamily fixed_19_0 2=true := grid_sound _ _ _ coordProof_19_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_19_0_3 : checkFamily fixed_19_0 3=true := by decide +kernel
+private theorem family_19_0_3 : checkFamily fixed_19_0 3=true := grid_sound _ _ _ coordProof_19_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_19_0_4 : checkFamily fixed_19_0 4=true := by decide +kernel
+private theorem family_19_0_4 : checkFamily fixed_19_0 4=true := grid_sound _ _ _ coordProof_19_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5259,19 +5409,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_20_2_0 : checkFamily fixed_20_2 0=true := by decide +kernel
+private theorem family_20_2_0 : checkFamily fixed_20_2 0=true := grid_sound _ _ _ coordProof_20_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_20_2_1 : checkFamily fixed_20_2 1=true := by decide +kernel
+private theorem family_20_2_1 : checkFamily fixed_20_2 1=true := grid_sound _ _ _ coordProof_20_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_20_2_2 : checkFamily fixed_20_2 2=true := by decide +kernel
+private theorem family_20_2_2 : checkFamily fixed_20_2 2=true := grid_sound _ _ _ coordProof_20_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_20_2_3 : checkFamily fixed_20_2 3=true := by decide +kernel
+private theorem family_20_2_3 : checkFamily fixed_20_2 3=true := grid_sound _ _ _ coordProof_20_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_20_2_4 : checkFamily fixed_20_2 4=true := by decide +kernel
+private theorem family_20_2_4 : checkFamily fixed_20_2 4=true := grid_sound _ _ _ coordProof_20_2 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5296,19 +5446,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_21_0_0 : checkFamily fixed_21_0 0=true := by decide +kernel
+private theorem family_21_0_0 : checkFamily fixed_21_0 0=true := grid_sound _ _ _ coordProof_21_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_21_0_1 : checkFamily fixed_21_0 1=true := by decide +kernel
+private theorem family_21_0_1 : checkFamily fixed_21_0 1=true := grid_sound _ _ _ coordProof_21_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_21_0_2 : checkFamily fixed_21_0 2=true := by decide +kernel
+private theorem family_21_0_2 : checkFamily fixed_21_0 2=true := grid_sound _ _ _ coordProof_21_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_21_0_3 : checkFamily fixed_21_0 3=true := by decide +kernel
+private theorem family_21_0_3 : checkFamily fixed_21_0 3=true := grid_sound _ _ _ coordProof_21_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_21_0_4 : checkFamily fixed_21_0 4=true := by decide +kernel
+private theorem family_21_0_4 : checkFamily fixed_21_0 4=true := grid_sound _ _ _ coordProof_21_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5333,19 +5483,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_24_0_0 : checkFamily fixed_24_0 0=true := by decide +kernel
+private theorem family_24_0_0 : checkFamily fixed_24_0 0=true := grid_sound _ _ _ coordProof_24_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_24_0_1 : checkFamily fixed_24_0 1=true := by decide +kernel
+private theorem family_24_0_1 : checkFamily fixed_24_0 1=true := grid_sound _ _ _ coordProof_24_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_24_0_2 : checkFamily fixed_24_0 2=true := by decide +kernel
+private theorem family_24_0_2 : checkFamily fixed_24_0 2=true := grid_sound _ _ _ coordProof_24_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_24_0_3 : checkFamily fixed_24_0 3=true := by decide +kernel
+private theorem family_24_0_3 : checkFamily fixed_24_0 3=true := grid_sound _ _ _ coordProof_24_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_24_0_4 : checkFamily fixed_24_0 4=true := by decide +kernel
+private theorem family_24_0_4 : checkFamily fixed_24_0 4=true := grid_sound _ _ _ coordProof_24_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5370,19 +5520,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_28_0_0 : checkFamily fixed_28_0 0=true := by decide +kernel
+private theorem family_28_0_0 : checkFamily fixed_28_0 0=true := grid_sound _ _ _ coordProof_28_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_28_0_1 : checkFamily fixed_28_0 1=true := by decide +kernel
+private theorem family_28_0_1 : checkFamily fixed_28_0 1=true := grid_sound _ _ _ coordProof_28_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_28_0_2 : checkFamily fixed_28_0 2=true := by decide +kernel
+private theorem family_28_0_2 : checkFamily fixed_28_0 2=true := grid_sound _ _ _ coordProof_28_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_28_0_3 : checkFamily fixed_28_0 3=true := by decide +kernel
+private theorem family_28_0_3 : checkFamily fixed_28_0 3=true := grid_sound _ _ _ coordProof_28_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_28_0_4 : checkFamily fixed_28_0 4=true := by decide +kernel
+private theorem family_28_0_4 : checkFamily fixed_28_0 4=true := grid_sound _ _ _ coordProof_28_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5407,19 +5557,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_33_0_0 : checkFamily fixed_33_0 0=true := by decide +kernel
+private theorem family_33_0_0 : checkFamily fixed_33_0 0=true := grid_sound _ _ _ coordProof_33_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_33_0_1 : checkFamily fixed_33_0 1=true := by decide +kernel
+private theorem family_33_0_1 : checkFamily fixed_33_0 1=true := grid_sound _ _ _ coordProof_33_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_33_0_2 : checkFamily fixed_33_0 2=true := by decide +kernel
+private theorem family_33_0_2 : checkFamily fixed_33_0 2=true := grid_sound _ _ _ coordProof_33_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_33_0_3 : checkFamily fixed_33_0 3=true := by decide +kernel
+private theorem family_33_0_3 : checkFamily fixed_33_0 3=true := grid_sound _ _ _ coordProof_33_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_33_0_4 : checkFamily fixed_33_0 4=true := by decide +kernel
+private theorem family_33_0_4 : checkFamily fixed_33_0 4=true := grid_sound _ _ _ coordProof_33_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5444,19 +5594,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_38_0_0 : checkFamily fixed_38_0 0=true := by decide +kernel
+private theorem family_38_0_0 : checkFamily fixed_38_0 0=true := grid_sound _ _ _ coordProof_38_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_38_0_1 : checkFamily fixed_38_0 1=true := by decide +kernel
+private theorem family_38_0_1 : checkFamily fixed_38_0 1=true := grid_sound _ _ _ coordProof_38_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_38_0_2 : checkFamily fixed_38_0 2=true := by decide +kernel
+private theorem family_38_0_2 : checkFamily fixed_38_0 2=true := grid_sound _ _ _ coordProof_38_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_38_0_3 : checkFamily fixed_38_0 3=true := by decide +kernel
+private theorem family_38_0_3 : checkFamily fixed_38_0 3=true := grid_sound _ _ _ coordProof_38_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_38_0_4 : checkFamily fixed_38_0 4=true := by decide +kernel
+private theorem family_38_0_4 : checkFamily fixed_38_0 4=true := grid_sound _ _ _ coordProof_38_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5481,19 +5631,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_39_0_0 : checkFamily fixed_39_0 0=true := by decide +kernel
+private theorem family_39_0_0 : checkFamily fixed_39_0 0=true := grid_sound _ _ _ coordProof_39_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_39_0_1 : checkFamily fixed_39_0 1=true := by decide +kernel
+private theorem family_39_0_1 : checkFamily fixed_39_0 1=true := grid_sound _ _ _ coordProof_39_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_39_0_2 : checkFamily fixed_39_0 2=true := by decide +kernel
+private theorem family_39_0_2 : checkFamily fixed_39_0 2=true := grid_sound _ _ _ coordProof_39_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_39_0_3 : checkFamily fixed_39_0 3=true := by decide +kernel
+private theorem family_39_0_3 : checkFamily fixed_39_0 3=true := grid_sound _ _ _ coordProof_39_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_39_0_4 : checkFamily fixed_39_0 4=true := by decide +kernel
+private theorem family_39_0_4 : checkFamily fixed_39_0 4=true := grid_sound _ _ _ coordProof_39_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5540,6 +5690,45 @@ theorem assembleBlocks (g : Band) (family width : ℕ) (pos : 0<width)
   · simp [drop]
   simpa only [if_neg drop,List.all_eq_true] using item
 
+def chunkCells (g : Band) (family start width : ℕ) : List (Bool × ℕ) :=
+  (List.range width).flatMap fun j =>
+    let sector:=start+j
+    if g.high<sector ∨ (g.kind=1 ∧ sector<10) then [] else
+      sectorOffsets.map fun off => (isUpper g sector (familyTail family 0),sector*60+off)
+
+def chunkCheck (g : Band) (family start width : ℕ) (ds : List ℕ) : Bool :=
+  let ones := words (tailCount family) fun _ => 1
+  let r := packedRays g.low family
+  allSlots (fun a b => a.1 == b.1 && sameSlot ds a.2 b.2)
+    (fun v => runWords r ones family v.2 v.1 g.tree (fullLanes ones)) none (chunkCells g family start width)
+
+theorem chunk_sound (g : Band) (family start width : ℕ) (ds : List ℕ)
+    (complete : ∀ d ∈ coords g.tree, d ∈ ds)
+    (pass : chunkCheck g family start width ds = true) : checkBlock g family start width = true := by
+  let ones := words (tailCount family) fun _ => 1
+  let r := packedRays g.low family
+  let valid (v : Bool × ℕ) := runWords r ones family v.2 v.1 g.tree (fullLanes ones)
+  let same (a b : Bool × ℕ) := a.1 == b.1 && sameSlot ds a.2 b.2
+  have rel (x y) (h : same x y = true) : valid x = valid y := by
+    simp only [same,Bool.and_eq_true,beq_iff_eq] at h
+    obtain ⟨he,hs⟩ := h
+    dsimp [valid];rw [he]
+    apply same_run
+    intro d hd
+    exact beq_iff_eq.mp ((List.all_eq_true.mp hs) d (complete d hd))
+  have ok := allSlots_sound same valid rel none (chunkCells g family start width) (by simp) pass
+  simp only [checkBlock,List.all_eq_true]
+  intro j hj
+  split <;> rename_i h
+  · rfl
+  apply List.all_eq_true.mpr
+  intro off ho
+  apply ok (isUpper g (start+j) (familyTail family 0),(start+j)*60+off)
+  apply List.mem_flatMap.mpr
+  refine ⟨j,hj,?_⟩
+  simp only [if_neg h,List.mem_map]
+  exact ⟨off,ho,rfl⟩
+
 end DecimalSeparation
 
 end
@@ -5551,22 +5740,22 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_0 : checkBlock fixed_40_0 0 0 8=true := by decide +kernel
+private theorem block_40_0_0_0 : checkBlock fixed_40_0 0 0 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_1 : checkBlock fixed_40_0 0 8 8=true := by decide +kernel
+private theorem block_40_0_0_1 : checkBlock fixed_40_0 0 8 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_2 : checkBlock fixed_40_0 0 16 8=true := by decide +kernel
+private theorem block_40_0_0_2 : checkBlock fixed_40_0 0 16 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_3 : checkBlock fixed_40_0 0 24 8=true := by decide +kernel
+private theorem block_40_0_0_3 : checkBlock fixed_40_0 0 24 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_4 : checkBlock fixed_40_0 0 32 8=true := by decide +kernel
+private theorem block_40_0_0_4 : checkBlock fixed_40_0 0 32 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_0_5 : checkBlock fixed_40_0 0 40 8=true := by decide +kernel
+private theorem block_40_0_0_5 : checkBlock fixed_40_0 0 40 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_40_0_0 : checkFamily fixed_40_0 0=true := by
@@ -5582,22 +5771,22 @@ private theorem family_40_0_0 : checkFamily fixed_40_0 0=true := by
   · exact block_40_0_0_5
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_0 : checkBlock fixed_40_0 1 0 8=true := by decide +kernel
+private theorem block_40_0_1_0 : checkBlock fixed_40_0 1 0 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_1 : checkBlock fixed_40_0 1 8 8=true := by decide +kernel
+private theorem block_40_0_1_1 : checkBlock fixed_40_0 1 8 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_2 : checkBlock fixed_40_0 1 16 8=true := by decide +kernel
+private theorem block_40_0_1_2 : checkBlock fixed_40_0 1 16 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_3 : checkBlock fixed_40_0 1 24 8=true := by decide +kernel
+private theorem block_40_0_1_3 : checkBlock fixed_40_0 1 24 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_4 : checkBlock fixed_40_0 1 32 8=true := by decide +kernel
+private theorem block_40_0_1_4 : checkBlock fixed_40_0 1 32 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_1_5 : checkBlock fixed_40_0 1 40 8=true := by decide +kernel
+private theorem block_40_0_1_5 : checkBlock fixed_40_0 1 40 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_40_0_1 : checkFamily fixed_40_0 1=true := by
@@ -5613,22 +5802,22 @@ private theorem family_40_0_1 : checkFamily fixed_40_0 1=true := by
   · exact block_40_0_1_5
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_0 : checkBlock fixed_40_0 2 0 8=true := by decide +kernel
+private theorem block_40_0_2_0 : checkBlock fixed_40_0 2 0 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_1 : checkBlock fixed_40_0 2 8 8=true := by decide +kernel
+private theorem block_40_0_2_1 : checkBlock fixed_40_0 2 8 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_2 : checkBlock fixed_40_0 2 16 8=true := by decide +kernel
+private theorem block_40_0_2_2 : checkBlock fixed_40_0 2 16 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_3 : checkBlock fixed_40_0 2 24 8=true := by decide +kernel
+private theorem block_40_0_2_3 : checkBlock fixed_40_0 2 24 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_4 : checkBlock fixed_40_0 2 32 8=true := by decide +kernel
+private theorem block_40_0_2_4 : checkBlock fixed_40_0 2 32 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_2_5 : checkBlock fixed_40_0 2 40 8=true := by decide +kernel
+private theorem block_40_0_2_5 : checkBlock fixed_40_0 2 40 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_40_0_2 : checkFamily fixed_40_0 2=true := by
@@ -5644,22 +5833,22 @@ private theorem family_40_0_2 : checkFamily fixed_40_0 2=true := by
   · exact block_40_0_2_5
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_0 : checkBlock fixed_40_0 3 0 8=true := by decide +kernel
+private theorem block_40_0_3_0 : checkBlock fixed_40_0 3 0 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_1 : checkBlock fixed_40_0 3 8 8=true := by decide +kernel
+private theorem block_40_0_3_1 : checkBlock fixed_40_0 3 8 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_2 : checkBlock fixed_40_0 3 16 8=true := by decide +kernel
+private theorem block_40_0_3_2 : checkBlock fixed_40_0 3 16 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_3 : checkBlock fixed_40_0 3 24 8=true := by decide +kernel
+private theorem block_40_0_3_3 : checkBlock fixed_40_0 3 24 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_4 : checkBlock fixed_40_0 3 32 8=true := by decide +kernel
+private theorem block_40_0_3_4 : checkBlock fixed_40_0 3 32 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_3_5 : checkBlock fixed_40_0 3 40 8=true := by decide +kernel
+private theorem block_40_0_3_5 : checkBlock fixed_40_0 3 40 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_40_0_3 : checkFamily fixed_40_0 3=true := by
@@ -5675,22 +5864,22 @@ private theorem family_40_0_3 : checkFamily fixed_40_0 3=true := by
   · exact block_40_0_3_5
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_0 : checkBlock fixed_40_0 4 0 8=true := by decide +kernel
+private theorem block_40_0_4_0 : checkBlock fixed_40_0 4 0 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_1 : checkBlock fixed_40_0 4 8 8=true := by decide +kernel
+private theorem block_40_0_4_1 : checkBlock fixed_40_0 4 8 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_2 : checkBlock fixed_40_0 4 16 8=true := by decide +kernel
+private theorem block_40_0_4_2 : checkBlock fixed_40_0 4 16 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_3 : checkBlock fixed_40_0 4 24 8=true := by decide +kernel
+private theorem block_40_0_4_3 : checkBlock fixed_40_0 4 24 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_4 : checkBlock fixed_40_0 4 32 8=true := by decide +kernel
+private theorem block_40_0_4_4 : checkBlock fixed_40_0 4 32 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_40_0_4_5 : checkBlock fixed_40_0 4 40 8=true := by decide +kernel
+private theorem block_40_0_4_5 : checkBlock fixed_40_0 4 40 8=true := chunk_sound _ _ _ _ _ coordProof_40_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_40_0_4 : checkFamily fixed_40_0 4=true := by
@@ -5728,19 +5917,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_48_0_0 : checkFamily fixed_48_0 0=true := by decide +kernel
+private theorem family_48_0_0 : checkFamily fixed_48_0 0=true := grid_sound _ _ _ coordProof_48_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_48_0_1 : checkFamily fixed_48_0 1=true := by decide +kernel
+private theorem family_48_0_1 : checkFamily fixed_48_0 1=true := grid_sound _ _ _ coordProof_48_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_48_0_2 : checkFamily fixed_48_0 2=true := by decide +kernel
+private theorem family_48_0_2 : checkFamily fixed_48_0 2=true := grid_sound _ _ _ coordProof_48_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_48_0_3 : checkFamily fixed_48_0 3=true := by decide +kernel
+private theorem family_48_0_3 : checkFamily fixed_48_0 3=true := grid_sound _ _ _ coordProof_48_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_48_0_4 : checkFamily fixed_48_0 4=true := by decide +kernel
+private theorem family_48_0_4 : checkFamily fixed_48_0 4=true := grid_sound _ _ _ coordProof_48_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5765,19 +5954,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_49_0_0 : checkFamily fixed_49_0 0=true := by decide +kernel
+private theorem family_49_0_0 : checkFamily fixed_49_0 0=true := grid_sound _ _ _ coordProof_49_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_49_0_1 : checkFamily fixed_49_0 1=true := by decide +kernel
+private theorem family_49_0_1 : checkFamily fixed_49_0 1=true := grid_sound _ _ _ coordProof_49_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_49_0_2 : checkFamily fixed_49_0 2=true := by decide +kernel
+private theorem family_49_0_2 : checkFamily fixed_49_0 2=true := grid_sound _ _ _ coordProof_49_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_49_0_3 : checkFamily fixed_49_0 3=true := by decide +kernel
+private theorem family_49_0_3 : checkFamily fixed_49_0 3=true := grid_sound _ _ _ coordProof_49_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_49_0_4 : checkFamily fixed_49_0 4=true := by decide +kernel
+private theorem family_49_0_4 : checkFamily fixed_49_0 4=true := grid_sound _ _ _ coordProof_49_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -5802,34 +5991,34 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_0 : checkBlock fixed_50_1 0 0 6=true := by decide +kernel
+private theorem block_50_1_0_0 : checkBlock fixed_50_1 0 0 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_1 : checkBlock fixed_50_1 0 6 6=true := by decide +kernel
+private theorem block_50_1_0_1 : checkBlock fixed_50_1 0 6 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_2 : checkBlock fixed_50_1 0 12 6=true := by decide +kernel
+private theorem block_50_1_0_2 : checkBlock fixed_50_1 0 12 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_3 : checkBlock fixed_50_1 0 18 6=true := by decide +kernel
+private theorem block_50_1_0_3 : checkBlock fixed_50_1 0 18 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_4 : checkBlock fixed_50_1 0 24 6=true := by decide +kernel
+private theorem block_50_1_0_4 : checkBlock fixed_50_1 0 24 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_5 : checkBlock fixed_50_1 0 30 6=true := by decide +kernel
+private theorem block_50_1_0_5 : checkBlock fixed_50_1 0 30 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_6 : checkBlock fixed_50_1 0 36 6=true := by decide +kernel
+private theorem block_50_1_0_6 : checkBlock fixed_50_1 0 36 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_7 : checkBlock fixed_50_1 0 42 6=true := by decide +kernel
+private theorem block_50_1_0_7 : checkBlock fixed_50_1 0 42 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_8 : checkBlock fixed_50_1 0 48 6=true := by decide +kernel
+private theorem block_50_1_0_8 : checkBlock fixed_50_1 0 48 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_0_9 : checkBlock fixed_50_1 0 54 6=true := by decide +kernel
+private theorem block_50_1_0_9 : checkBlock fixed_50_1 0 54 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_1_0 : checkFamily fixed_50_1 0=true := by
@@ -5849,34 +6038,34 @@ private theorem family_50_1_0 : checkFamily fixed_50_1 0=true := by
   · exact block_50_1_0_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_0 : checkBlock fixed_50_1 1 0 6=true := by decide +kernel
+private theorem block_50_1_1_0 : checkBlock fixed_50_1 1 0 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_1 : checkBlock fixed_50_1 1 6 6=true := by decide +kernel
+private theorem block_50_1_1_1 : checkBlock fixed_50_1 1 6 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_2 : checkBlock fixed_50_1 1 12 6=true := by decide +kernel
+private theorem block_50_1_1_2 : checkBlock fixed_50_1 1 12 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_3 : checkBlock fixed_50_1 1 18 6=true := by decide +kernel
+private theorem block_50_1_1_3 : checkBlock fixed_50_1 1 18 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_4 : checkBlock fixed_50_1 1 24 6=true := by decide +kernel
+private theorem block_50_1_1_4 : checkBlock fixed_50_1 1 24 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_5 : checkBlock fixed_50_1 1 30 6=true := by decide +kernel
+private theorem block_50_1_1_5 : checkBlock fixed_50_1 1 30 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_6 : checkBlock fixed_50_1 1 36 6=true := by decide +kernel
+private theorem block_50_1_1_6 : checkBlock fixed_50_1 1 36 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_7 : checkBlock fixed_50_1 1 42 6=true := by decide +kernel
+private theorem block_50_1_1_7 : checkBlock fixed_50_1 1 42 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_8 : checkBlock fixed_50_1 1 48 6=true := by decide +kernel
+private theorem block_50_1_1_8 : checkBlock fixed_50_1 1 48 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_1_9 : checkBlock fixed_50_1 1 54 6=true := by decide +kernel
+private theorem block_50_1_1_9 : checkBlock fixed_50_1 1 54 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_1_1 : checkFamily fixed_50_1 1=true := by
@@ -5896,34 +6085,34 @@ private theorem family_50_1_1 : checkFamily fixed_50_1 1=true := by
   · exact block_50_1_1_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_0 : checkBlock fixed_50_1 2 0 6=true := by decide +kernel
+private theorem block_50_1_2_0 : checkBlock fixed_50_1 2 0 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_1 : checkBlock fixed_50_1 2 6 6=true := by decide +kernel
+private theorem block_50_1_2_1 : checkBlock fixed_50_1 2 6 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_2 : checkBlock fixed_50_1 2 12 6=true := by decide +kernel
+private theorem block_50_1_2_2 : checkBlock fixed_50_1 2 12 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_3 : checkBlock fixed_50_1 2 18 6=true := by decide +kernel
+private theorem block_50_1_2_3 : checkBlock fixed_50_1 2 18 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_4 : checkBlock fixed_50_1 2 24 6=true := by decide +kernel
+private theorem block_50_1_2_4 : checkBlock fixed_50_1 2 24 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_5 : checkBlock fixed_50_1 2 30 6=true := by decide +kernel
+private theorem block_50_1_2_5 : checkBlock fixed_50_1 2 30 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_6 : checkBlock fixed_50_1 2 36 6=true := by decide +kernel
+private theorem block_50_1_2_6 : checkBlock fixed_50_1 2 36 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_7 : checkBlock fixed_50_1 2 42 6=true := by decide +kernel
+private theorem block_50_1_2_7 : checkBlock fixed_50_1 2 42 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_8 : checkBlock fixed_50_1 2 48 6=true := by decide +kernel
+private theorem block_50_1_2_8 : checkBlock fixed_50_1 2 48 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_2_9 : checkBlock fixed_50_1 2 54 6=true := by decide +kernel
+private theorem block_50_1_2_9 : checkBlock fixed_50_1 2 54 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_1_2 : checkFamily fixed_50_1 2=true := by
@@ -5943,34 +6132,34 @@ private theorem family_50_1_2 : checkFamily fixed_50_1 2=true := by
   · exact block_50_1_2_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_0 : checkBlock fixed_50_1 3 0 6=true := by decide +kernel
+private theorem block_50_1_3_0 : checkBlock fixed_50_1 3 0 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_1 : checkBlock fixed_50_1 3 6 6=true := by decide +kernel
+private theorem block_50_1_3_1 : checkBlock fixed_50_1 3 6 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_2 : checkBlock fixed_50_1 3 12 6=true := by decide +kernel
+private theorem block_50_1_3_2 : checkBlock fixed_50_1 3 12 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_3 : checkBlock fixed_50_1 3 18 6=true := by decide +kernel
+private theorem block_50_1_3_3 : checkBlock fixed_50_1 3 18 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_4 : checkBlock fixed_50_1 3 24 6=true := by decide +kernel
+private theorem block_50_1_3_4 : checkBlock fixed_50_1 3 24 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_5 : checkBlock fixed_50_1 3 30 6=true := by decide +kernel
+private theorem block_50_1_3_5 : checkBlock fixed_50_1 3 30 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_6 : checkBlock fixed_50_1 3 36 6=true := by decide +kernel
+private theorem block_50_1_3_6 : checkBlock fixed_50_1 3 36 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_7 : checkBlock fixed_50_1 3 42 6=true := by decide +kernel
+private theorem block_50_1_3_7 : checkBlock fixed_50_1 3 42 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_8 : checkBlock fixed_50_1 3 48 6=true := by decide +kernel
+private theorem block_50_1_3_8 : checkBlock fixed_50_1 3 48 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_3_9 : checkBlock fixed_50_1 3 54 6=true := by decide +kernel
+private theorem block_50_1_3_9 : checkBlock fixed_50_1 3 54 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_1_3 : checkFamily fixed_50_1 3=true := by
@@ -5990,34 +6179,34 @@ private theorem family_50_1_3 : checkFamily fixed_50_1 3=true := by
   · exact block_50_1_3_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_0 : checkBlock fixed_50_1 4 0 6=true := by decide +kernel
+private theorem block_50_1_4_0 : checkBlock fixed_50_1 4 0 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_1 : checkBlock fixed_50_1 4 6 6=true := by decide +kernel
+private theorem block_50_1_4_1 : checkBlock fixed_50_1 4 6 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_2 : checkBlock fixed_50_1 4 12 6=true := by decide +kernel
+private theorem block_50_1_4_2 : checkBlock fixed_50_1 4 12 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_3 : checkBlock fixed_50_1 4 18 6=true := by decide +kernel
+private theorem block_50_1_4_3 : checkBlock fixed_50_1 4 18 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_4 : checkBlock fixed_50_1 4 24 6=true := by decide +kernel
+private theorem block_50_1_4_4 : checkBlock fixed_50_1 4 24 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_5 : checkBlock fixed_50_1 4 30 6=true := by decide +kernel
+private theorem block_50_1_4_5 : checkBlock fixed_50_1 4 30 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_6 : checkBlock fixed_50_1 4 36 6=true := by decide +kernel
+private theorem block_50_1_4_6 : checkBlock fixed_50_1 4 36 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_7 : checkBlock fixed_50_1 4 42 6=true := by decide +kernel
+private theorem block_50_1_4_7 : checkBlock fixed_50_1 4 42 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_8 : checkBlock fixed_50_1 4 48 6=true := by decide +kernel
+private theorem block_50_1_4_8 : checkBlock fixed_50_1 4 48 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_1_4_9 : checkBlock fixed_50_1 4 54 6=true := by decide +kernel
+private theorem block_50_1_4_9 : checkBlock fixed_50_1 4 54 6=true := chunk_sound _ _ _ _ _ coordProof_50_1 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_1_4 : checkFamily fixed_50_1 4=true := by
@@ -6059,28 +6248,28 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_0 : checkBlock fixed_50_2 0 0 8=true := by decide +kernel
+private theorem block_50_2_0_0 : checkBlock fixed_50_2 0 0 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_1 : checkBlock fixed_50_2 0 8 8=true := by decide +kernel
+private theorem block_50_2_0_1 : checkBlock fixed_50_2 0 8 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_2 : checkBlock fixed_50_2 0 16 8=true := by decide +kernel
+private theorem block_50_2_0_2 : checkBlock fixed_50_2 0 16 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_3 : checkBlock fixed_50_2 0 24 8=true := by decide +kernel
+private theorem block_50_2_0_3 : checkBlock fixed_50_2 0 24 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_4 : checkBlock fixed_50_2 0 32 8=true := by decide +kernel
+private theorem block_50_2_0_4 : checkBlock fixed_50_2 0 32 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_5 : checkBlock fixed_50_2 0 40 8=true := by decide +kernel
+private theorem block_50_2_0_5 : checkBlock fixed_50_2 0 40 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_6 : checkBlock fixed_50_2 0 48 8=true := by decide +kernel
+private theorem block_50_2_0_6 : checkBlock fixed_50_2 0 48 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_0_7 : checkBlock fixed_50_2 0 56 8=true := by decide +kernel
+private theorem block_50_2_0_7 : checkBlock fixed_50_2 0 56 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_2_0 : checkFamily fixed_50_2 0=true := by
@@ -6098,28 +6287,28 @@ private theorem family_50_2_0 : checkFamily fixed_50_2 0=true := by
   · exact block_50_2_0_7
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_0 : checkBlock fixed_50_2 1 0 8=true := by decide +kernel
+private theorem block_50_2_1_0 : checkBlock fixed_50_2 1 0 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_1 : checkBlock fixed_50_2 1 8 8=true := by decide +kernel
+private theorem block_50_2_1_1 : checkBlock fixed_50_2 1 8 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_2 : checkBlock fixed_50_2 1 16 8=true := by decide +kernel
+private theorem block_50_2_1_2 : checkBlock fixed_50_2 1 16 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_3 : checkBlock fixed_50_2 1 24 8=true := by decide +kernel
+private theorem block_50_2_1_3 : checkBlock fixed_50_2 1 24 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_4 : checkBlock fixed_50_2 1 32 8=true := by decide +kernel
+private theorem block_50_2_1_4 : checkBlock fixed_50_2 1 32 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_5 : checkBlock fixed_50_2 1 40 8=true := by decide +kernel
+private theorem block_50_2_1_5 : checkBlock fixed_50_2 1 40 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_6 : checkBlock fixed_50_2 1 48 8=true := by decide +kernel
+private theorem block_50_2_1_6 : checkBlock fixed_50_2 1 48 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_1_7 : checkBlock fixed_50_2 1 56 8=true := by decide +kernel
+private theorem block_50_2_1_7 : checkBlock fixed_50_2 1 56 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_2_1 : checkFamily fixed_50_2 1=true := by
@@ -6137,28 +6326,28 @@ private theorem family_50_2_1 : checkFamily fixed_50_2 1=true := by
   · exact block_50_2_1_7
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_0 : checkBlock fixed_50_2 2 0 8=true := by decide +kernel
+private theorem block_50_2_2_0 : checkBlock fixed_50_2 2 0 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_1 : checkBlock fixed_50_2 2 8 8=true := by decide +kernel
+private theorem block_50_2_2_1 : checkBlock fixed_50_2 2 8 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_2 : checkBlock fixed_50_2 2 16 8=true := by decide +kernel
+private theorem block_50_2_2_2 : checkBlock fixed_50_2 2 16 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_3 : checkBlock fixed_50_2 2 24 8=true := by decide +kernel
+private theorem block_50_2_2_3 : checkBlock fixed_50_2 2 24 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_4 : checkBlock fixed_50_2 2 32 8=true := by decide +kernel
+private theorem block_50_2_2_4 : checkBlock fixed_50_2 2 32 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_5 : checkBlock fixed_50_2 2 40 8=true := by decide +kernel
+private theorem block_50_2_2_5 : checkBlock fixed_50_2 2 40 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_6 : checkBlock fixed_50_2 2 48 8=true := by decide +kernel
+private theorem block_50_2_2_6 : checkBlock fixed_50_2 2 48 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_2_7 : checkBlock fixed_50_2 2 56 8=true := by decide +kernel
+private theorem block_50_2_2_7 : checkBlock fixed_50_2 2 56 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_2_2 : checkFamily fixed_50_2 2=true := by
@@ -6176,28 +6365,28 @@ private theorem family_50_2_2 : checkFamily fixed_50_2 2=true := by
   · exact block_50_2_2_7
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_0 : checkBlock fixed_50_2 3 0 8=true := by decide +kernel
+private theorem block_50_2_3_0 : checkBlock fixed_50_2 3 0 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_1 : checkBlock fixed_50_2 3 8 8=true := by decide +kernel
+private theorem block_50_2_3_1 : checkBlock fixed_50_2 3 8 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_2 : checkBlock fixed_50_2 3 16 8=true := by decide +kernel
+private theorem block_50_2_3_2 : checkBlock fixed_50_2 3 16 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_3 : checkBlock fixed_50_2 3 24 8=true := by decide +kernel
+private theorem block_50_2_3_3 : checkBlock fixed_50_2 3 24 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_4 : checkBlock fixed_50_2 3 32 8=true := by decide +kernel
+private theorem block_50_2_3_4 : checkBlock fixed_50_2 3 32 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_5 : checkBlock fixed_50_2 3 40 8=true := by decide +kernel
+private theorem block_50_2_3_5 : checkBlock fixed_50_2 3 40 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_6 : checkBlock fixed_50_2 3 48 8=true := by decide +kernel
+private theorem block_50_2_3_6 : checkBlock fixed_50_2 3 48 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_3_7 : checkBlock fixed_50_2 3 56 8=true := by decide +kernel
+private theorem block_50_2_3_7 : checkBlock fixed_50_2 3 56 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_2_3 : checkFamily fixed_50_2 3=true := by
@@ -6215,28 +6404,28 @@ private theorem family_50_2_3 : checkFamily fixed_50_2 3=true := by
   · exact block_50_2_3_7
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_0 : checkBlock fixed_50_2 4 0 8=true := by decide +kernel
+private theorem block_50_2_4_0 : checkBlock fixed_50_2 4 0 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_1 : checkBlock fixed_50_2 4 8 8=true := by decide +kernel
+private theorem block_50_2_4_1 : checkBlock fixed_50_2 4 8 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_2 : checkBlock fixed_50_2 4 16 8=true := by decide +kernel
+private theorem block_50_2_4_2 : checkBlock fixed_50_2 4 16 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_3 : checkBlock fixed_50_2 4 24 8=true := by decide +kernel
+private theorem block_50_2_4_3 : checkBlock fixed_50_2 4 24 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_4 : checkBlock fixed_50_2 4 32 8=true := by decide +kernel
+private theorem block_50_2_4_4 : checkBlock fixed_50_2 4 32 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_5 : checkBlock fixed_50_2 4 40 8=true := by decide +kernel
+private theorem block_50_2_4_5 : checkBlock fixed_50_2 4 40 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_6 : checkBlock fixed_50_2 4 48 8=true := by decide +kernel
+private theorem block_50_2_4_6 : checkBlock fixed_50_2 4 48 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_50_2_4_7 : checkBlock fixed_50_2 4 56 8=true := by decide +kernel
+private theorem block_50_2_4_7 : checkBlock fixed_50_2 4 56 8=true := chunk_sound _ _ _ _ _ coordProof_50_2 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_50_2_4 : checkFamily fixed_50_2 4=true := by
@@ -6276,19 +6465,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_58_0_0 : checkFamily fixed_58_0 0=true := by decide +kernel
+private theorem family_58_0_0 : checkFamily fixed_58_0 0=true := grid_sound _ _ _ coordProof_58_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_58_0_1 : checkFamily fixed_58_0 1=true := by decide +kernel
+private theorem family_58_0_1 : checkFamily fixed_58_0 1=true := grid_sound _ _ _ coordProof_58_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_58_0_2 : checkFamily fixed_58_0 2=true := by decide +kernel
+private theorem family_58_0_2 : checkFamily fixed_58_0 2=true := grid_sound _ _ _ coordProof_58_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_58_0_3 : checkFamily fixed_58_0 3=true := by decide +kernel
+private theorem family_58_0_3 : checkFamily fixed_58_0 3=true := grid_sound _ _ _ coordProof_58_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_58_0_4 : checkFamily fixed_58_0 4=true := by decide +kernel
+private theorem family_58_0_4 : checkFamily fixed_58_0 4=true := grid_sound _ _ _ coordProof_58_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -6313,19 +6502,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_59_0_0 : checkFamily fixed_59_0 0=true := by decide +kernel
+private theorem family_59_0_0 : checkFamily fixed_59_0 0=true := grid_sound _ _ _ coordProof_59_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_59_0_1 : checkFamily fixed_59_0 1=true := by decide +kernel
+private theorem family_59_0_1 : checkFamily fixed_59_0 1=true := grid_sound _ _ _ coordProof_59_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_59_0_2 : checkFamily fixed_59_0 2=true := by decide +kernel
+private theorem family_59_0_2 : checkFamily fixed_59_0 2=true := grid_sound _ _ _ coordProof_59_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_59_0_3 : checkFamily fixed_59_0 3=true := by decide +kernel
+private theorem family_59_0_3 : checkFamily fixed_59_0 3=true := grid_sound _ _ _ coordProof_59_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_59_0_4 : checkFamily fixed_59_0 4=true := by decide +kernel
+private theorem family_59_0_4 : checkFamily fixed_59_0 4=true := grid_sound _ _ _ coordProof_59_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -6350,34 +6539,34 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_0 : checkBlock fixed_60_0 0 0 8=true := by decide +kernel
+private theorem block_60_0_0_0 : checkBlock fixed_60_0 0 0 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_1 : checkBlock fixed_60_0 0 8 8=true := by decide +kernel
+private theorem block_60_0_0_1 : checkBlock fixed_60_0 0 8 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_2 : checkBlock fixed_60_0 0 16 8=true := by decide +kernel
+private theorem block_60_0_0_2 : checkBlock fixed_60_0 0 16 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_3 : checkBlock fixed_60_0 0 24 8=true := by decide +kernel
+private theorem block_60_0_0_3 : checkBlock fixed_60_0 0 24 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_4 : checkBlock fixed_60_0 0 32 8=true := by decide +kernel
+private theorem block_60_0_0_4 : checkBlock fixed_60_0 0 32 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_5 : checkBlock fixed_60_0 0 40 8=true := by decide +kernel
+private theorem block_60_0_0_5 : checkBlock fixed_60_0 0 40 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_6 : checkBlock fixed_60_0 0 48 8=true := by decide +kernel
+private theorem block_60_0_0_6 : checkBlock fixed_60_0 0 48 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_7 : checkBlock fixed_60_0 0 56 8=true := by decide +kernel
+private theorem block_60_0_0_7 : checkBlock fixed_60_0 0 56 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_8 : checkBlock fixed_60_0 0 64 8=true := by decide +kernel
+private theorem block_60_0_0_8 : checkBlock fixed_60_0 0 64 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_0_9 : checkBlock fixed_60_0 0 72 8=true := by decide +kernel
+private theorem block_60_0_0_9 : checkBlock fixed_60_0 0 72 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_60_0_0 : checkFamily fixed_60_0 0=true := by
@@ -6397,34 +6586,34 @@ private theorem family_60_0_0 : checkFamily fixed_60_0 0=true := by
   · exact block_60_0_0_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_0 : checkBlock fixed_60_0 1 0 8=true := by decide +kernel
+private theorem block_60_0_1_0 : checkBlock fixed_60_0 1 0 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_1 : checkBlock fixed_60_0 1 8 8=true := by decide +kernel
+private theorem block_60_0_1_1 : checkBlock fixed_60_0 1 8 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_2 : checkBlock fixed_60_0 1 16 8=true := by decide +kernel
+private theorem block_60_0_1_2 : checkBlock fixed_60_0 1 16 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_3 : checkBlock fixed_60_0 1 24 8=true := by decide +kernel
+private theorem block_60_0_1_3 : checkBlock fixed_60_0 1 24 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_4 : checkBlock fixed_60_0 1 32 8=true := by decide +kernel
+private theorem block_60_0_1_4 : checkBlock fixed_60_0 1 32 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_5 : checkBlock fixed_60_0 1 40 8=true := by decide +kernel
+private theorem block_60_0_1_5 : checkBlock fixed_60_0 1 40 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_6 : checkBlock fixed_60_0 1 48 8=true := by decide +kernel
+private theorem block_60_0_1_6 : checkBlock fixed_60_0 1 48 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_7 : checkBlock fixed_60_0 1 56 8=true := by decide +kernel
+private theorem block_60_0_1_7 : checkBlock fixed_60_0 1 56 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_8 : checkBlock fixed_60_0 1 64 8=true := by decide +kernel
+private theorem block_60_0_1_8 : checkBlock fixed_60_0 1 64 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_1_9 : checkBlock fixed_60_0 1 72 8=true := by decide +kernel
+private theorem block_60_0_1_9 : checkBlock fixed_60_0 1 72 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_60_0_1 : checkFamily fixed_60_0 1=true := by
@@ -6444,34 +6633,34 @@ private theorem family_60_0_1 : checkFamily fixed_60_0 1=true := by
   · exact block_60_0_1_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_0 : checkBlock fixed_60_0 2 0 8=true := by decide +kernel
+private theorem block_60_0_2_0 : checkBlock fixed_60_0 2 0 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_1 : checkBlock fixed_60_0 2 8 8=true := by decide +kernel
+private theorem block_60_0_2_1 : checkBlock fixed_60_0 2 8 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_2 : checkBlock fixed_60_0 2 16 8=true := by decide +kernel
+private theorem block_60_0_2_2 : checkBlock fixed_60_0 2 16 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_3 : checkBlock fixed_60_0 2 24 8=true := by decide +kernel
+private theorem block_60_0_2_3 : checkBlock fixed_60_0 2 24 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_4 : checkBlock fixed_60_0 2 32 8=true := by decide +kernel
+private theorem block_60_0_2_4 : checkBlock fixed_60_0 2 32 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_5 : checkBlock fixed_60_0 2 40 8=true := by decide +kernel
+private theorem block_60_0_2_5 : checkBlock fixed_60_0 2 40 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_6 : checkBlock fixed_60_0 2 48 8=true := by decide +kernel
+private theorem block_60_0_2_6 : checkBlock fixed_60_0 2 48 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_7 : checkBlock fixed_60_0 2 56 8=true := by decide +kernel
+private theorem block_60_0_2_7 : checkBlock fixed_60_0 2 56 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_8 : checkBlock fixed_60_0 2 64 8=true := by decide +kernel
+private theorem block_60_0_2_8 : checkBlock fixed_60_0 2 64 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_2_9 : checkBlock fixed_60_0 2 72 8=true := by decide +kernel
+private theorem block_60_0_2_9 : checkBlock fixed_60_0 2 72 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_60_0_2 : checkFamily fixed_60_0 2=true := by
@@ -6491,34 +6680,34 @@ private theorem family_60_0_2 : checkFamily fixed_60_0 2=true := by
   · exact block_60_0_2_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_0 : checkBlock fixed_60_0 3 0 8=true := by decide +kernel
+private theorem block_60_0_3_0 : checkBlock fixed_60_0 3 0 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_1 : checkBlock fixed_60_0 3 8 8=true := by decide +kernel
+private theorem block_60_0_3_1 : checkBlock fixed_60_0 3 8 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_2 : checkBlock fixed_60_0 3 16 8=true := by decide +kernel
+private theorem block_60_0_3_2 : checkBlock fixed_60_0 3 16 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_3 : checkBlock fixed_60_0 3 24 8=true := by decide +kernel
+private theorem block_60_0_3_3 : checkBlock fixed_60_0 3 24 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_4 : checkBlock fixed_60_0 3 32 8=true := by decide +kernel
+private theorem block_60_0_3_4 : checkBlock fixed_60_0 3 32 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_5 : checkBlock fixed_60_0 3 40 8=true := by decide +kernel
+private theorem block_60_0_3_5 : checkBlock fixed_60_0 3 40 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_6 : checkBlock fixed_60_0 3 48 8=true := by decide +kernel
+private theorem block_60_0_3_6 : checkBlock fixed_60_0 3 48 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_7 : checkBlock fixed_60_0 3 56 8=true := by decide +kernel
+private theorem block_60_0_3_7 : checkBlock fixed_60_0 3 56 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_8 : checkBlock fixed_60_0 3 64 8=true := by decide +kernel
+private theorem block_60_0_3_8 : checkBlock fixed_60_0 3 64 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_3_9 : checkBlock fixed_60_0 3 72 8=true := by decide +kernel
+private theorem block_60_0_3_9 : checkBlock fixed_60_0 3 72 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_60_0_3 : checkFamily fixed_60_0 3=true := by
@@ -6538,34 +6727,34 @@ private theorem family_60_0_3 : checkFamily fixed_60_0 3=true := by
   · exact block_60_0_3_9
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_0 : checkBlock fixed_60_0 4 0 8=true := by decide +kernel
+private theorem block_60_0_4_0 : checkBlock fixed_60_0 4 0 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_1 : checkBlock fixed_60_0 4 8 8=true := by decide +kernel
+private theorem block_60_0_4_1 : checkBlock fixed_60_0 4 8 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_2 : checkBlock fixed_60_0 4 16 8=true := by decide +kernel
+private theorem block_60_0_4_2 : checkBlock fixed_60_0 4 16 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_3 : checkBlock fixed_60_0 4 24 8=true := by decide +kernel
+private theorem block_60_0_4_3 : checkBlock fixed_60_0 4 24 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_4 : checkBlock fixed_60_0 4 32 8=true := by decide +kernel
+private theorem block_60_0_4_4 : checkBlock fixed_60_0 4 32 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_5 : checkBlock fixed_60_0 4 40 8=true := by decide +kernel
+private theorem block_60_0_4_5 : checkBlock fixed_60_0 4 40 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_6 : checkBlock fixed_60_0 4 48 8=true := by decide +kernel
+private theorem block_60_0_4_6 : checkBlock fixed_60_0 4 48 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_7 : checkBlock fixed_60_0 4 56 8=true := by decide +kernel
+private theorem block_60_0_4_7 : checkBlock fixed_60_0 4 56 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_8 : checkBlock fixed_60_0 4 64 8=true := by decide +kernel
+private theorem block_60_0_4_8 : checkBlock fixed_60_0 4 64 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_60_0_4_9 : checkBlock fixed_60_0 4 72 8=true := by decide +kernel
+private theorem block_60_0_4_9 : checkBlock fixed_60_0 4 72 8=true := chunk_sound _ _ _ _ _ coordProof_60_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_60_0_4 : checkFamily fixed_60_0 4=true := by
@@ -6607,19 +6796,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_75_0_0 : checkFamily fixed_75_0 0=true := by decide +kernel
+private theorem family_75_0_0 : checkFamily fixed_75_0 0=true := grid_sound _ _ _ coordProof_75_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_75_0_1 : checkFamily fixed_75_0 1=true := by decide +kernel
+private theorem family_75_0_1 : checkFamily fixed_75_0 1=true := grid_sound _ _ _ coordProof_75_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_75_0_2 : checkFamily fixed_75_0 2=true := by decide +kernel
+private theorem family_75_0_2 : checkFamily fixed_75_0 2=true := grid_sound _ _ _ coordProof_75_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_75_0_3 : checkFamily fixed_75_0 3=true := by decide +kernel
+private theorem family_75_0_3 : checkFamily fixed_75_0 3=true := grid_sound _ _ _ coordProof_75_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_75_0_4 : checkFamily fixed_75_0 4=true := by decide +kernel
+private theorem family_75_0_4 : checkFamily fixed_75_0 4=true := grid_sound _ _ _ coordProof_75_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -6644,19 +6833,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_78_0_0 : checkFamily fixed_78_0 0=true := by decide +kernel
+private theorem family_78_0_0 : checkFamily fixed_78_0 0=true := grid_sound _ _ _ coordProof_78_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_78_0_1 : checkFamily fixed_78_0 1=true := by decide +kernel
+private theorem family_78_0_1 : checkFamily fixed_78_0 1=true := grid_sound _ _ _ coordProof_78_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_78_0_2 : checkFamily fixed_78_0 2=true := by decide +kernel
+private theorem family_78_0_2 : checkFamily fixed_78_0 2=true := grid_sound _ _ _ coordProof_78_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_78_0_3 : checkFamily fixed_78_0 3=true := by decide +kernel
+private theorem family_78_0_3 : checkFamily fixed_78_0 3=true := grid_sound _ _ _ coordProof_78_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_78_0_4 : checkFamily fixed_78_0 4=true := by decide +kernel
+private theorem family_78_0_4 : checkFamily fixed_78_0 4=true := grid_sound _ _ _ coordProof_78_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -6681,19 +6870,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_79_0_0 : checkFamily fixed_79_0 0=true := by decide +kernel
+private theorem family_79_0_0 : checkFamily fixed_79_0 0=true := grid_sound _ _ _ coordProof_79_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_79_0_1 : checkFamily fixed_79_0 1=true := by decide +kernel
+private theorem family_79_0_1 : checkFamily fixed_79_0 1=true := grid_sound _ _ _ coordProof_79_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_79_0_2 : checkFamily fixed_79_0 2=true := by decide +kernel
+private theorem family_79_0_2 : checkFamily fixed_79_0 2=true := grid_sound _ _ _ coordProof_79_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_79_0_3 : checkFamily fixed_79_0 3=true := by decide +kernel
+private theorem family_79_0_3 : checkFamily fixed_79_0 3=true := grid_sound _ _ _ coordProof_79_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_79_0_4 : checkFamily fixed_79_0 4=true := by decide +kernel
+private theorem family_79_0_4 : checkFamily fixed_79_0 4=true := grid_sound _ _ _ coordProof_79_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -6718,37 +6907,37 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_0 : checkBlock fixed_80_0 0 0 8=true := by decide +kernel
+private theorem block_80_0_0_0 : checkBlock fixed_80_0 0 0 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_1 : checkBlock fixed_80_0 0 8 8=true := by decide +kernel
+private theorem block_80_0_0_1 : checkBlock fixed_80_0 0 8 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_2 : checkBlock fixed_80_0 0 16 8=true := by decide +kernel
+private theorem block_80_0_0_2 : checkBlock fixed_80_0 0 16 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_3 : checkBlock fixed_80_0 0 24 8=true := by decide +kernel
+private theorem block_80_0_0_3 : checkBlock fixed_80_0 0 24 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_4 : checkBlock fixed_80_0 0 32 8=true := by decide +kernel
+private theorem block_80_0_0_4 : checkBlock fixed_80_0 0 32 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_5 : checkBlock fixed_80_0 0 40 8=true := by decide +kernel
+private theorem block_80_0_0_5 : checkBlock fixed_80_0 0 40 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_6 : checkBlock fixed_80_0 0 48 8=true := by decide +kernel
+private theorem block_80_0_0_6 : checkBlock fixed_80_0 0 48 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_7 : checkBlock fixed_80_0 0 56 8=true := by decide +kernel
+private theorem block_80_0_0_7 : checkBlock fixed_80_0 0 56 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_8 : checkBlock fixed_80_0 0 64 8=true := by decide +kernel
+private theorem block_80_0_0_8 : checkBlock fixed_80_0 0 64 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_9 : checkBlock fixed_80_0 0 72 8=true := by decide +kernel
+private theorem block_80_0_0_9 : checkBlock fixed_80_0 0 72 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_0_10 : checkBlock fixed_80_0 0 80 8=true := by decide +kernel
+private theorem block_80_0_0_10 : checkBlock fixed_80_0 0 80 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_80_0_0 : checkFamily fixed_80_0 0=true := by
@@ -6769,37 +6958,37 @@ private theorem family_80_0_0 : checkFamily fixed_80_0 0=true := by
   · exact block_80_0_0_10
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_0 : checkBlock fixed_80_0 1 0 8=true := by decide +kernel
+private theorem block_80_0_1_0 : checkBlock fixed_80_0 1 0 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_1 : checkBlock fixed_80_0 1 8 8=true := by decide +kernel
+private theorem block_80_0_1_1 : checkBlock fixed_80_0 1 8 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_2 : checkBlock fixed_80_0 1 16 8=true := by decide +kernel
+private theorem block_80_0_1_2 : checkBlock fixed_80_0 1 16 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_3 : checkBlock fixed_80_0 1 24 8=true := by decide +kernel
+private theorem block_80_0_1_3 : checkBlock fixed_80_0 1 24 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_4 : checkBlock fixed_80_0 1 32 8=true := by decide +kernel
+private theorem block_80_0_1_4 : checkBlock fixed_80_0 1 32 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_5 : checkBlock fixed_80_0 1 40 8=true := by decide +kernel
+private theorem block_80_0_1_5 : checkBlock fixed_80_0 1 40 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_6 : checkBlock fixed_80_0 1 48 8=true := by decide +kernel
+private theorem block_80_0_1_6 : checkBlock fixed_80_0 1 48 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_7 : checkBlock fixed_80_0 1 56 8=true := by decide +kernel
+private theorem block_80_0_1_7 : checkBlock fixed_80_0 1 56 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_8 : checkBlock fixed_80_0 1 64 8=true := by decide +kernel
+private theorem block_80_0_1_8 : checkBlock fixed_80_0 1 64 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_9 : checkBlock fixed_80_0 1 72 8=true := by decide +kernel
+private theorem block_80_0_1_9 : checkBlock fixed_80_0 1 72 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_1_10 : checkBlock fixed_80_0 1 80 8=true := by decide +kernel
+private theorem block_80_0_1_10 : checkBlock fixed_80_0 1 80 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_80_0_1 : checkFamily fixed_80_0 1=true := by
@@ -6820,37 +7009,37 @@ private theorem family_80_0_1 : checkFamily fixed_80_0 1=true := by
   · exact block_80_0_1_10
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_0 : checkBlock fixed_80_0 2 0 8=true := by decide +kernel
+private theorem block_80_0_2_0 : checkBlock fixed_80_0 2 0 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_1 : checkBlock fixed_80_0 2 8 8=true := by decide +kernel
+private theorem block_80_0_2_1 : checkBlock fixed_80_0 2 8 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_2 : checkBlock fixed_80_0 2 16 8=true := by decide +kernel
+private theorem block_80_0_2_2 : checkBlock fixed_80_0 2 16 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_3 : checkBlock fixed_80_0 2 24 8=true := by decide +kernel
+private theorem block_80_0_2_3 : checkBlock fixed_80_0 2 24 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_4 : checkBlock fixed_80_0 2 32 8=true := by decide +kernel
+private theorem block_80_0_2_4 : checkBlock fixed_80_0 2 32 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_5 : checkBlock fixed_80_0 2 40 8=true := by decide +kernel
+private theorem block_80_0_2_5 : checkBlock fixed_80_0 2 40 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_6 : checkBlock fixed_80_0 2 48 8=true := by decide +kernel
+private theorem block_80_0_2_6 : checkBlock fixed_80_0 2 48 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_7 : checkBlock fixed_80_0 2 56 8=true := by decide +kernel
+private theorem block_80_0_2_7 : checkBlock fixed_80_0 2 56 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_8 : checkBlock fixed_80_0 2 64 8=true := by decide +kernel
+private theorem block_80_0_2_8 : checkBlock fixed_80_0 2 64 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_9 : checkBlock fixed_80_0 2 72 8=true := by decide +kernel
+private theorem block_80_0_2_9 : checkBlock fixed_80_0 2 72 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_2_10 : checkBlock fixed_80_0 2 80 8=true := by decide +kernel
+private theorem block_80_0_2_10 : checkBlock fixed_80_0 2 80 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_80_0_2 : checkFamily fixed_80_0 2=true := by
@@ -6871,37 +7060,37 @@ private theorem family_80_0_2 : checkFamily fixed_80_0 2=true := by
   · exact block_80_0_2_10
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_0 : checkBlock fixed_80_0 3 0 8=true := by decide +kernel
+private theorem block_80_0_3_0 : checkBlock fixed_80_0 3 0 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_1 : checkBlock fixed_80_0 3 8 8=true := by decide +kernel
+private theorem block_80_0_3_1 : checkBlock fixed_80_0 3 8 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_2 : checkBlock fixed_80_0 3 16 8=true := by decide +kernel
+private theorem block_80_0_3_2 : checkBlock fixed_80_0 3 16 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_3 : checkBlock fixed_80_0 3 24 8=true := by decide +kernel
+private theorem block_80_0_3_3 : checkBlock fixed_80_0 3 24 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_4 : checkBlock fixed_80_0 3 32 8=true := by decide +kernel
+private theorem block_80_0_3_4 : checkBlock fixed_80_0 3 32 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_5 : checkBlock fixed_80_0 3 40 8=true := by decide +kernel
+private theorem block_80_0_3_5 : checkBlock fixed_80_0 3 40 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_6 : checkBlock fixed_80_0 3 48 8=true := by decide +kernel
+private theorem block_80_0_3_6 : checkBlock fixed_80_0 3 48 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_7 : checkBlock fixed_80_0 3 56 8=true := by decide +kernel
+private theorem block_80_0_3_7 : checkBlock fixed_80_0 3 56 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_8 : checkBlock fixed_80_0 3 64 8=true := by decide +kernel
+private theorem block_80_0_3_8 : checkBlock fixed_80_0 3 64 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_9 : checkBlock fixed_80_0 3 72 8=true := by decide +kernel
+private theorem block_80_0_3_9 : checkBlock fixed_80_0 3 72 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_3_10 : checkBlock fixed_80_0 3 80 8=true := by decide +kernel
+private theorem block_80_0_3_10 : checkBlock fixed_80_0 3 80 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_80_0_3 : checkFamily fixed_80_0 3=true := by
@@ -6922,37 +7111,37 @@ private theorem family_80_0_3 : checkFamily fixed_80_0 3=true := by
   · exact block_80_0_3_10
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_0 : checkBlock fixed_80_0 4 0 8=true := by decide +kernel
+private theorem block_80_0_4_0 : checkBlock fixed_80_0 4 0 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_1 : checkBlock fixed_80_0 4 8 8=true := by decide +kernel
+private theorem block_80_0_4_1 : checkBlock fixed_80_0 4 8 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_2 : checkBlock fixed_80_0 4 16 8=true := by decide +kernel
+private theorem block_80_0_4_2 : checkBlock fixed_80_0 4 16 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_3 : checkBlock fixed_80_0 4 24 8=true := by decide +kernel
+private theorem block_80_0_4_3 : checkBlock fixed_80_0 4 24 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_4 : checkBlock fixed_80_0 4 32 8=true := by decide +kernel
+private theorem block_80_0_4_4 : checkBlock fixed_80_0 4 32 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_5 : checkBlock fixed_80_0 4 40 8=true := by decide +kernel
+private theorem block_80_0_4_5 : checkBlock fixed_80_0 4 40 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_6 : checkBlock fixed_80_0 4 48 8=true := by decide +kernel
+private theorem block_80_0_4_6 : checkBlock fixed_80_0 4 48 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_7 : checkBlock fixed_80_0 4 56 8=true := by decide +kernel
+private theorem block_80_0_4_7 : checkBlock fixed_80_0 4 56 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_8 : checkBlock fixed_80_0 4 64 8=true := by decide +kernel
+private theorem block_80_0_4_8 : checkBlock fixed_80_0 4 64 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_9 : checkBlock fixed_80_0 4 72 8=true := by decide +kernel
+private theorem block_80_0_4_9 : checkBlock fixed_80_0 4 72 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem block_80_0_4_10 : checkBlock fixed_80_0 4 80 8=true := by decide +kernel
+private theorem block_80_0_4_10 : checkBlock fixed_80_0 4 80 8=true := chunk_sound _ _ _ _ _ coordProof_80_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
 private theorem family_80_0_4 : checkFamily fixed_80_0 4=true := by
@@ -6995,19 +7184,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_83_0_0 : checkFamily fixed_83_0 0=true := by decide +kernel
+private theorem family_83_0_0 : checkFamily fixed_83_0 0=true := grid_sound _ _ _ coordProof_83_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_83_0_1 : checkFamily fixed_83_0 1=true := by decide +kernel
+private theorem family_83_0_1 : checkFamily fixed_83_0 1=true := grid_sound _ _ _ coordProof_83_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_83_0_2 : checkFamily fixed_83_0 2=true := by decide +kernel
+private theorem family_83_0_2 : checkFamily fixed_83_0 2=true := grid_sound _ _ _ coordProof_83_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_83_0_3 : checkFamily fixed_83_0 3=true := by decide +kernel
+private theorem family_83_0_3 : checkFamily fixed_83_0 3=true := grid_sound _ _ _ coordProof_83_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_83_0_4 : checkFamily fixed_83_0 4=true := by decide +kernel
+private theorem family_83_0_4 : checkFamily fixed_83_0 4=true := grid_sound _ _ _ coordProof_83_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7032,19 +7221,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_85_0_0 : checkFamily fixed_85_0 0=true := by decide +kernel
+private theorem family_85_0_0 : checkFamily fixed_85_0 0=true := grid_sound _ _ _ coordProof_85_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_85_0_1 : checkFamily fixed_85_0 1=true := by decide +kernel
+private theorem family_85_0_1 : checkFamily fixed_85_0 1=true := grid_sound _ _ _ coordProof_85_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_85_0_2 : checkFamily fixed_85_0 2=true := by decide +kernel
+private theorem family_85_0_2 : checkFamily fixed_85_0 2=true := grid_sound _ _ _ coordProof_85_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_85_0_3 : checkFamily fixed_85_0 3=true := by decide +kernel
+private theorem family_85_0_3 : checkFamily fixed_85_0 3=true := grid_sound _ _ _ coordProof_85_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_85_0_4 : checkFamily fixed_85_0 4=true := by decide +kernel
+private theorem family_85_0_4 : checkFamily fixed_85_0 4=true := grid_sound _ _ _ coordProof_85_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7069,19 +7258,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_86_0_0 : checkFamily fixed_86_0 0=true := by decide +kernel
+private theorem family_86_0_0 : checkFamily fixed_86_0 0=true := grid_sound _ _ _ coordProof_86_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_86_0_1 : checkFamily fixed_86_0 1=true := by decide +kernel
+private theorem family_86_0_1 : checkFamily fixed_86_0 1=true := grid_sound _ _ _ coordProof_86_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_86_0_2 : checkFamily fixed_86_0 2=true := by decide +kernel
+private theorem family_86_0_2 : checkFamily fixed_86_0 2=true := grid_sound _ _ _ coordProof_86_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_86_0_3 : checkFamily fixed_86_0 3=true := by decide +kernel
+private theorem family_86_0_3 : checkFamily fixed_86_0 3=true := grid_sound _ _ _ coordProof_86_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_86_0_4 : checkFamily fixed_86_0 4=true := by decide +kernel
+private theorem family_86_0_4 : checkFamily fixed_86_0 4=true := grid_sound _ _ _ coordProof_86_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7106,19 +7295,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_87_0_0 : checkFamily fixed_87_0 0=true := by decide +kernel
+private theorem family_87_0_0 : checkFamily fixed_87_0 0=true := grid_sound _ _ _ coordProof_87_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_87_0_1 : checkFamily fixed_87_0 1=true := by decide +kernel
+private theorem family_87_0_1 : checkFamily fixed_87_0 1=true := grid_sound _ _ _ coordProof_87_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_87_0_2 : checkFamily fixed_87_0 2=true := by decide +kernel
+private theorem family_87_0_2 : checkFamily fixed_87_0 2=true := grid_sound _ _ _ coordProof_87_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_87_0_3 : checkFamily fixed_87_0 3=true := by decide +kernel
+private theorem family_87_0_3 : checkFamily fixed_87_0 3=true := grid_sound _ _ _ coordProof_87_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_87_0_4 : checkFamily fixed_87_0 4=true := by decide +kernel
+private theorem family_87_0_4 : checkFamily fixed_87_0 4=true := grid_sound _ _ _ coordProof_87_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7143,19 +7332,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_88_0_0 : checkFamily fixed_88_0 0=true := by decide +kernel
+private theorem family_88_0_0 : checkFamily fixed_88_0 0=true := grid_sound _ _ _ coordProof_88_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_88_0_1 : checkFamily fixed_88_0 1=true := by decide +kernel
+private theorem family_88_0_1 : checkFamily fixed_88_0 1=true := grid_sound _ _ _ coordProof_88_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_88_0_2 : checkFamily fixed_88_0 2=true := by decide +kernel
+private theorem family_88_0_2 : checkFamily fixed_88_0 2=true := grid_sound _ _ _ coordProof_88_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_88_0_3 : checkFamily fixed_88_0 3=true := by decide +kernel
+private theorem family_88_0_3 : checkFamily fixed_88_0 3=true := grid_sound _ _ _ coordProof_88_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_88_0_4 : checkFamily fixed_88_0 4=true := by decide +kernel
+private theorem family_88_0_4 : checkFamily fixed_88_0 4=true := grid_sound _ _ _ coordProof_88_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7180,19 +7369,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_89_0_0 : checkFamily fixed_89_0 0=true := by decide +kernel
+private theorem family_89_0_0 : checkFamily fixed_89_0 0=true := grid_sound _ _ _ coordProof_89_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_89_0_1 : checkFamily fixed_89_0 1=true := by decide +kernel
+private theorem family_89_0_1 : checkFamily fixed_89_0 1=true := grid_sound _ _ _ coordProof_89_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_89_0_2 : checkFamily fixed_89_0 2=true := by decide +kernel
+private theorem family_89_0_2 : checkFamily fixed_89_0 2=true := grid_sound _ _ _ coordProof_89_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_89_0_3 : checkFamily fixed_89_0 3=true := by decide +kernel
+private theorem family_89_0_3 : checkFamily fixed_89_0 3=true := grid_sound _ _ _ coordProof_89_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_89_0_4 : checkFamily fixed_89_0 4=true := by decide +kernel
+private theorem family_89_0_4 : checkFamily fixed_89_0 4=true := grid_sound _ _ _ coordProof_89_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
@@ -7217,19 +7406,19 @@ namespace DecimalSeparation
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_96_0_0 : checkFamily fixed_96_0 0=true := by decide +kernel
+private theorem family_96_0_0 : checkFamily fixed_96_0 0=true := grid_sound _ _ _ coordProof_96_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_96_0_1 : checkFamily fixed_96_0 1=true := by decide +kernel
+private theorem family_96_0_1 : checkFamily fixed_96_0 1=true := grid_sound _ _ _ coordProof_96_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_96_0_2 : checkFamily fixed_96_0 2=true := by decide +kernel
+private theorem family_96_0_2 : checkFamily fixed_96_0 2=true := grid_sound _ _ _ coordProof_96_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_96_0_3 : checkFamily fixed_96_0 3=true := by decide +kernel
+private theorem family_96_0_3 : checkFamily fixed_96_0 3=true := grid_sound _ _ _ coordProof_96_0 (by decide +kernel)
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
-private theorem family_96_0_4 : checkFamily fixed_96_0 4=true := by decide +kernel
+private theorem family_96_0_4 : checkFamily fixed_96_0 4=true := grid_sound _ _ _ coordProof_96_0 (by decide +kernel)
 
 set_option maxRecDepth 12000 in
 set_option maxHeartbeats 5000000 in
